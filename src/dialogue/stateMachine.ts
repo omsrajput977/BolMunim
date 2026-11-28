@@ -62,7 +62,15 @@ import {
   setItemStockCount,
   updateItemPriceAndQuote,
 } from '@/domain/stock';
-import type { CustomerOrderStatus } from '@/db/types';
+import {
+  addLicenseReminder,
+  buildWeeklySummaryStats,
+  commitDayClose,
+  computeHisaabReport,
+  getPeakHourRangeLabel,
+  type HisaabPeriod,
+} from '@/domain/hisaab';
+import type { CustomerOrderStatus, LicenseReminder } from '@/db/types';
 import {
   commitAddCredit,
   commitHelperEvent,
@@ -120,7 +128,7 @@ export interface PendingAction {
   resolvedLines?: ResolvedLineInput[];
   newEntityName?: string;
   newEntityType?: 'customer' | 'item';
-  missingSlot?: 'customer' | 'amount' | 'item';
+  missingSlot?: 'customer' | 'amount' | 'item' | 'dayclose_cash' | 'dayclose_upi';
   disambiguateOptions?: DisambiguateOption[];
   creditWarningText?: string;
   upiEntryId?: string;
@@ -382,6 +390,46 @@ export async function processTranscriptTurn(
         amtMatch ?? (numMatch ? Math.round(Number(numMatch[0]) * 100) : undefined);
       if (derivedPaise && derivedPaise > 0) {
         slotFilled.slots = { ...slotFilled.slots, amountPaise: derivedPaise };
+        return prepareIntentForDialogue(db, prev, slotFilled, parsed, {
+          shop,
+          lang,
+          settings,
+          customers,
+          items,
+          suppliers,
+          helpers,
+          entries,
+          enteredBy,
+          nowDate,
+          source,
+          recentSave: options.recentSave,
+        });
+      }
+    } else if (prev.pending.missingSlot === 'dayclose_cash') {
+      const numMatch = transcript.match(/\d+(?:\.\d+)?/);
+      const cashPaise = numMatch ? Math.round(Number(numMatch[0]) * 100) : undefined;
+      if (cashPaise !== undefined) {
+        slotFilled.slots = { ...slotFilled.slots, cashCountedPaise: cashPaise };
+        return prepareIntentForDialogue(db, prev, slotFilled, parsed, {
+          shop,
+          lang,
+          settings,
+          customers,
+          items,
+          suppliers,
+          helpers,
+          entries,
+          enteredBy,
+          nowDate,
+          source,
+          recentSave: options.recentSave,
+        });
+      }
+    } else if (prev.pending.missingSlot === 'dayclose_upi') {
+      const numMatch = transcript.match(/\d+(?:\.\d+)?/);
+      const upiPaise = numMatch ? Math.round(Number(numMatch[0]) * 100) : undefined;
+      if (upiPaise !== undefined) {
+        slotFilled.slots = { ...slotFilled.slots, upiTotalPaise: upiPaise };
         return prepareIntentForDialogue(db, prev, slotFilled, parsed, {
           shop,
           lang,
@@ -859,6 +907,244 @@ async function prepareIntentForDialogue(
         speakText: reply,
         didSave: false,
         navigateTo: `/customers/${res.entity.id}?statement=1`,
+      };
+    }
+  }
+
+  // Hisaab Queries (H1, H5, H11)
+  if (intent.type === 'QUERY_PROFIT') {
+    const period = (intent.slots.period as HisaabPeriod) ?? 'today';
+    const rep = computeHisaabReport(entries, items, period, nowDate);
+    const costNote =
+      rep.grossProfit.unknownCostSalesPct > 0
+        ? `${rep.grossProfit.unknownCostSalesPct}% sales missing cost.`
+        : '';
+    const reply = t(lang, 'replies.profit_reply', {
+      period,
+      profit: Math.round(rep.netProfitPaise / 100),
+      costNote,
+    });
+    return {
+      snapshot: {
+        ...prev,
+        state: 'SPEAKING',
+        pending: null,
+        lastSpokenText: reply,
+        lastParseResult: parsed,
+        lastQueryResult: { title: t(lang, 'tabs.hisaab'), body: reply },
+      },
+      speakText: reply,
+      didSave: false,
+      navigateTo: '/hisaab',
+    };
+  }
+
+  if (intent.type === 'QUERY_SALES') {
+    if (intent.slots.summary) {
+      const weekly = buildWeeklySummaryStats(
+        customers,
+        items,
+        entries,
+        nowDate,
+        settings.overdueAfterDays
+      );
+      const reply = t(lang, 'replies.weekly_summary_reply', {
+        sales: Math.round(weekly.salesPaise / 100),
+        profit: Math.round(weekly.profitPaise / 100),
+        expense: weekly.biggestExpenseCategory,
+        overdue: Math.round(weekly.overduePaise / 100),
+      });
+      return {
+        snapshot: {
+          ...prev,
+          state: 'SPEAKING',
+          pending: null,
+          lastSpokenText: reply,
+          lastParseResult: parsed,
+          lastQueryResult: { title: t(lang, 'tabs.hisaab'), body: reply },
+        },
+        speakText: reply,
+        didSave: false,
+        navigateTo: '/hisaab',
+      };
+    }
+    const period = (intent.slots.period as HisaabPeriod) ?? 'today';
+    const rep = computeHisaabReport(entries, items, period, nowDate);
+    const reply = t(lang, 'replies.sales_reply', {
+      period,
+      sales: Math.round(rep.revenuePaise / 100),
+    });
+    return {
+      snapshot: {
+        ...prev,
+        state: 'SPEAKING',
+        pending: null,
+        lastSpokenText: reply,
+        lastParseResult: parsed,
+        lastQueryResult: { title: t(lang, 'tabs.hisaab'), body: reply },
+      },
+      speakText: reply,
+      didSave: false,
+      navigateTo: '/hisaab',
+    };
+  }
+
+  if (intent.type === 'QUERY_TOP_ITEMS') {
+    const period = (intent.slots.period as HisaabPeriod) ?? 'week';
+    const rep = computeHisaabReport(entries, items, period, nowDate);
+    const topStr =
+      rep.topItemsByQty
+        .slice(0, 3)
+        .map((it) => `${it.name} (${it.qty})`)
+        .join(', ') || '-';
+    const reply = t(lang, 'replies.top_items_reply', { period, items: topStr });
+    return {
+      snapshot: {
+        ...prev,
+        state: 'SPEAKING',
+        pending: null,
+        lastSpokenText: reply,
+        lastParseResult: parsed,
+        lastQueryResult: { title: t(lang, 'tabs.hisaab'), body: reply },
+      },
+      speakText: reply,
+      didSave: false,
+      navigateTo: '/hisaab',
+    };
+  }
+
+  if (intent.type === 'QUERY_PEAK_HOURS') {
+    const rep = computeHisaabReport(entries, items, 'week', nowDate);
+    const peakLabel = getPeakHourRangeLabel(rep.peakHours);
+    const reply = `Sabse zyada bheed: ${peakLabel}`;
+    return {
+      snapshot: {
+        ...prev,
+        state: 'SPEAKING',
+        pending: null,
+        lastSpokenText: reply,
+        lastParseResult: parsed,
+        lastQueryResult: { title: 'Peak hours', body: reply },
+      },
+      speakText: reply,
+      didSave: false,
+      navigateTo: '/hisaab',
+    };
+  }
+
+  if (intent.type === 'QUERY_EXPENSES') {
+    const period = (intent.slots.period as HisaabPeriod) ?? 'month';
+    const rep = computeHisaabReport(entries, items, period, nowDate);
+    const reply = t(lang, 'replies.expenses_reply', {
+      period,
+      amount: Math.round(rep.expensesPaise / 100),
+    });
+    return {
+      snapshot: {
+        ...prev,
+        state: 'SPEAKING',
+        pending: null,
+        lastSpokenText: reply,
+        lastParseResult: parsed,
+        lastQueryResult: { title: t(lang, 'tabs.hisaab'), body: reply },
+      },
+      speakText: reply,
+      didSave: false,
+      navigateTo: '/hisaab',
+    };
+  }
+
+  if (intent.type === 'EXPORT_REPORT') {
+    const reply = t(lang, 'tabs.hisaab');
+    return {
+      snapshot: {
+        ...prev,
+        state: 'SPEAKING',
+        pending: null,
+        lastSpokenText: reply,
+        lastParseResult: parsed,
+      },
+      speakText: reply,
+      didSave: false,
+      navigateTo: '/hisaab',
+    };
+  }
+
+  // Interactive Voice Day Close (H3)
+  if (intent.type === 'DAY_CLOSE') {
+    const cashPaise = intent.slots.cashCountedPaise as number | undefined;
+    const upiPaise = intent.slots.upiTotalPaise as number | undefined;
+
+    if (cashPaise === undefined) {
+      const reply = t(lang, 'replies.dayclose_cash');
+      return {
+        snapshot: {
+          ...prev,
+          state: 'AWAITING_SLOT',
+          pending: {
+            intent,
+            parsed,
+            confirmKind: 'standard',
+            readBackText: reply,
+            missingSlot: 'dayclose_cash',
+            source,
+          },
+          lastSpokenText: reply,
+          lastParseResult: parsed,
+        },
+        speakText: reply,
+        didSave: false,
+      };
+    }
+
+    if (upiPaise === undefined) {
+      const reply = t(lang, 'replies.dayclose_upi');
+      return {
+        snapshot: {
+          ...prev,
+          state: 'AWAITING_SLOT',
+          pending: {
+            intent,
+            parsed,
+            confirmKind: 'standard',
+            readBackText: reply,
+            missingSlot: 'dayclose_upi',
+            source,
+          },
+          lastSpokenText: reply,
+          lastParseResult: parsed,
+        },
+        speakText: reply,
+        didSave: false,
+      };
+    }
+
+    if (ctx.shop) {
+      const saved = await commitDayClose(db, {
+        shop: ctx.shop,
+        countedCashPaise: cashPaise,
+        reportedUpiPaise: upiPaise,
+        nowDate,
+      });
+      const reply =
+        saved.diffCashPaise < 0
+          ? t(lang, 'replies.dayclose_diff_cash', {
+              diff: Math.round(Math.abs(saved.diffCashPaise) / 100),
+            })
+          : t(lang, 'replies.dayclose_ok');
+      return {
+        snapshot: {
+          ...prev,
+          state: 'SPEAKING',
+          pending: null,
+          lastSpokenText: reply,
+          lastParseResult: parsed,
+          consecutiveErrors: 0,
+          lastQueryResult: { title: 'Day Close', body: reply },
+        },
+        speakText: reply,
+        didSave: true,
+        navigateTo: '/hisaab',
       };
     }
   }
@@ -1469,6 +1755,12 @@ async function prepareIntentForDialogue(
           free: Number(intent.slots.freeQty ?? 0),
         });
         break;
+      case 'SET_LICENSE_REMINDER':
+        readBackText = t(lang, 'replies.confirm_license', {
+          type: String(intent.slots.licenseType ?? 'FSSAI'),
+          date: String(intent.slots.dueDate ?? ''),
+        });
+        break;
       default:
         readBackText = t(lang, 'replies.confirm_credit', {
           name: resolvedCustomer?.name ?? '',
@@ -2042,6 +2334,16 @@ export async function confirmPendingAction(
           freeQty: Number(pending.intent.slots.freeQty ?? 1),
         });
       }
+      break;
+    }
+
+    case 'SET_LICENSE_REMINDER': {
+      const lType =
+        (pending.intent.slots.licenseType as LicenseReminder['type']) ?? 'FSSAI';
+      const dueDate = String(
+        pending.intent.slots.dueDate ?? nowIso.slice(0, 10)
+      );
+      await addLicenseReminder(db, lType, dueDate);
       break;
     }
   }

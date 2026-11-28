@@ -59,6 +59,15 @@ This document records implementation choices made where the specification allows
 15. **Delivery Mismatch Detection (`src/domain/stock.ts`)**
     - Receiving fewer units than ordered against a `SENT` `SupplierOrder` records actual `PURCHASE` stock movements, appends the mismatch delta inside `order.receipts`, and transitions status to `PARTIALLY_RECEIVED` until fulfilled.
 
+## Phase 5: Bol-Hisaab (Insights, Day Close, Reports & Financial Passport)
+
+16. **Interactive & One-Shot Voice Day Close (`src/domain/hisaab.ts` & `src/dialogue/stateMachine.ts`)**
+    - Supports both guided 2-step voice prompts (`"Aaj ka cash kitna hai?"` -> `"UPI kitna aaya?"`) and single-utterance Day Close (`"Din ka hisaab band karo cash 4200 UPI 6100"`), comparing against today's expected cash/UPI and flagging unverified UPI entries (`upiVerified: false`).
+
+17. **Hand-Drawn SVG Charts (`app/(shell)/hisaab/page.tsx`)**
+    - Peak hours (24-bar chart), 7-day trend line, and expense breakdown bars are rendered with pure inline SVG to stay well below the 200 KB gzipped bundle budget on low-end Android devices.
+
+
 
 
 

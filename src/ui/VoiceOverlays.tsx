@@ -416,12 +416,16 @@ function SlotInputSheet({
   onCancel,
 }: {
   question: string;
-  missingSlot?: 'customer' | 'amount' | 'item';
+  missingSlot?: 'customer' | 'amount' | 'item' | 'dayclose_cash' | 'dayclose_upi';
   lang: Lang;
   onSubmit: (val: string) => Promise<void>;
   onCancel: () => Promise<void>;
 }) {
   const [val, setVal] = useState('');
+  const isNumeric =
+    missingSlot === 'amount' ||
+    missingSlot === 'dayclose_cash' ||
+    missingSlot === 'dayclose_upi';
   return (
     <div
       role="dialog"
@@ -439,8 +443,8 @@ function SlotInputSheet({
       >
         <p className="text-[22px] font-bold">{question}</p>
         <input
-          type={missingSlot === 'amount' ? 'number' : 'text'}
-          inputMode={missingSlot === 'amount' ? 'numeric' : 'text'}
+          type={isNumeric ? 'number' : 'text'}
+          inputMode={isNumeric ? 'numeric' : 'text'}
           value={val}
           onChange={(e) => setVal(e.target.value)}
           className="w-full min-h-[56px] px-3 rounded-bahi border-2 border-ink bg-white text-xl"

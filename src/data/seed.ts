@@ -994,7 +994,7 @@ export function generateSeedDataset(referenceDate = new Date()): SeedDataset {
         const minute = Math.floor(rng() * 60);
         entryIso = istDateAtHour(referenceDate, daysAgo, hour, minute);
       }
-      const isUpi = rng() > 0.6;
+      const isUpi = (daysAgo === 0 && j === count - 1) ? true : rng() > 0.6;
       const useMissingCost = rng() < 0.14; // ~14% without cost => ~86% known cost
       const pool = useMissingCost ? missingCostItems : knownCostItems;
       const lineCount = rng() < 0.35 ? 2 : 1;
