@@ -28,12 +28,22 @@ interface BrowserSpeechRecognition extends EventTarget {
   start(): void;
   stop(): void;
   abort(): void;
+  onstart: (() => void) | null;
+  onspeechstart: (() => void) | null;
   onresult: ((ev: BrowserSpeechRecognitionEvent) => void) | null;
-  onerror: ((ev: { error?: string }) => void) | null;
+  onerror: ((ev: { error?: string; message?: string }) => void) | null;
   onend: (() => void) | null;
 }
 
 type SpeechRecognitionCtor = new () => BrowserSpeechRecognition;
+
+export class SttError extends Error {
+  readonly code: string;
+  constructor(code: string, message?: string) {
+    super(message || code);
+    this.code = code;
+  }
+}
 
 function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   if (typeof window === 'undefined') return null;
@@ -57,7 +67,18 @@ export class WebSpeechSttProvider implements SttProvider {
   start(options: SttOptions): Promise<SttResult> {
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
-      return Promise.reject(new Error('Web Speech API is not supported in this browser'));
+      return Promise.reject(
+        new SttError('not-supported', 'Web Speech API is not supported in this browser')
+      );
+    }
+
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      return Promise.reject(
+        new SttError(
+          'insecure-context',
+          'Microphone requires http://localhost:3000 or HTTPS (not a raw network IP over HTTP).'
+        )
+      );
     }
 
     this.abort();
@@ -70,10 +91,13 @@ export class WebSpeechSttProvider implements SttProvider {
       recognition.interimResults = true;
       recognition.maxAlternatives = 3;
 
-      const silenceMs = options.silenceTimeoutMs ?? (options.keepListening ? 2500 : 1200);
-      const maxMs = options.maxDurationMs ?? (options.keepListening ? 30000 : 12000);
+      // Silence timer ONLY begins after speech results start arriving (never before user speaks)
+      const postSpeechSilenceMs =
+        options.silenceTimeoutMs ?? (options.keepListening ? 2500 : 1500);
+      const maxMs = options.maxDurationMs ?? (options.keepListening ? 30000 : 14000);
 
       let latestFinal = '';
+      let latestInterim = '';
       let latestConfidence = 0.85;
       let latestAlts: { transcript: string; confidence: number }[] = [];
       let settled = false;
@@ -90,15 +114,21 @@ export class WebSpeechSttProvider implements SttProvider {
         settled = true;
         clearTimers();
         this.activeRecognition = null;
+        const bestTranscript = (latestFinal || latestInterim).trim();
         resolve({
-          transcript: latestFinal.trim(),
-          confidence: latestFinal.trim() ? latestConfidence : 0,
-          alternatives: latestAlts,
+          transcript: bestTranscript,
+          confidence: bestTranscript ? latestConfidence : 0,
+          alternatives:
+            latestAlts.length > 0
+              ? latestAlts
+              : bestTranscript
+                ? [{ transcript: bestTranscript, confidence: latestConfidence }]
+                : [],
           lang: options.lang,
         });
       };
 
-      const resetSilenceTimer = () => {
+      const resetPostSpeechSilenceTimer = () => {
         if (this.silenceTimer) clearTimeout(this.silenceTimer);
         this.silenceTimer = setTimeout(() => {
           try {
@@ -106,7 +136,7 @@ export class WebSpeechSttProvider implements SttProvider {
           } catch {
             finish();
           }
-        }, silenceMs);
+        }, postSpeechSilenceMs);
       };
 
       this.maxTimer = setTimeout(() => {
@@ -118,7 +148,6 @@ export class WebSpeechSttProvider implements SttProvider {
       }, maxMs);
 
       recognition.onresult = (event) => {
-        resetSilenceTimer();
         let interim = '';
         let finalJoined = '';
         const alts: { transcript: string; confidence: number }[] = [];
@@ -144,19 +173,29 @@ export class WebSpeechSttProvider implements SttProvider {
           latestFinal = finalJoined.trim();
           latestAlts = alts;
         }
-        options.onInterim?.((finalJoined + interim).trim());
+        latestInterim = `${finalJoined} ${interim}`.trim();
+        options.onInterim?.(latestInterim);
+
+        if (latestInterim) {
+          resetPostSpeechSilenceTimer();
+        }
       };
 
       recognition.onerror = (ev) => {
         if (settled) return;
-        if (ev.error === 'no-speech' && latestFinal.trim()) {
+        const code = ev.error || 'stt-error';
+        if (code === 'no-speech' && (latestFinal || latestInterim).trim()) {
+          finish();
+          return;
+        }
+        if (code === 'aborted' && (latestFinal || latestInterim).trim()) {
           finish();
           return;
         }
         settled = true;
         clearTimers();
         this.activeRecognition = null;
-        reject(new Error(ev.error || 'stt-error'));
+        reject(new SttError(code, ev.message || code));
       };
 
       recognition.onend = () => {
@@ -165,12 +204,16 @@ export class WebSpeechSttProvider implements SttProvider {
 
       try {
         recognition.start();
-        resetSilenceTimer();
       } catch (err) {
         settled = true;
         clearTimers();
         this.activeRecognition = null;
-        reject(err instanceof Error ? err : new Error('Failed to start STT'));
+        reject(
+          new SttError(
+            'start-failed',
+            err instanceof Error ? err.message : 'Failed to start STT'
+          )
+        );
       }
     });
   }

@@ -350,6 +350,12 @@ function ShellInner({ children }: { children: React.ReactNode }) {
           onPointerUp={() => {
             if (micPressTimer.current) clearTimeout(micPressTimer.current);
           }}
+          onPointerLeave={() => {
+            if (micPressTimer.current) clearTimeout(micPressTimer.current);
+          }}
+          onPointerCancel={() => {
+            if (micPressTimer.current) clearTimeout(micPressTimer.current);
+          }}
           onClick={() => {
             if (micLongPressed.current) return;
             if (isListening) {

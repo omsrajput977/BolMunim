@@ -87,4 +87,62 @@ test.describe('Phase 1 E2E: Bol-Khata voice flows at 360px viewport', () => {
     await expect(page.getByTestId('customer-row-Gupta ji')).toContainText('₹600');
     expect(errors).toEqual([]);
   });
+
+  test('Mic button listens without premature timeout and parses spoken interim/final results', async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await page.addInitScript(() => {
+      class MockSpeechRecognition {
+        lang = 'hi-IN';
+        continuous = false;
+        interimResults = true;
+        maxAlternatives = 3;
+        onresult: ((ev: unknown) => void) | null = null;
+        onerror: ((ev: unknown) => void) | null = null;
+        onend: (() => void) | null = null;
+        private timer: ReturnType<typeof setTimeout> | null = null;
+
+        start() {
+          // Simulate user waiting 1.6s before speaking (would have failed under old 1.2s pre-speech timer!)
+          this.timer = setTimeout(() => {
+            this.onresult?.({
+              results: [
+                {
+                  isFinal: true,
+                  length: 1,
+                  0: { transcript: 'Sharma ji ke 250 udhaar likho', confidence: 0.95 },
+                },
+              ],
+            });
+            setTimeout(() => this.onend?.(), 100);
+          }, 1600);
+        }
+
+        stop() {
+          if (this.timer) clearTimeout(this.timer);
+          this.onend?.();
+        }
+
+        abort() {
+          if (this.timer) clearTimeout(this.timer);
+        }
+      }
+
+      (window as unknown as { SpeechRecognition: unknown }).SpeechRecognition =
+        MockSpeechRecognition;
+    });
+
+    await completeOnboardingWithDemo(page);
+    await page.getByTestId('mic-button').click();
+
+    await expect(page.getByTestId('confirm-sheet')).toBeVisible({ timeout: 5000 });
+    await expect(page.getByTestId('confirm-sheet')).toContainText('Sharma ji');
+    await expect(page.getByTestId('confirm-sheet')).toContainText('₹250');
+    await page.getByTestId('confirm-haan').click();
+    await expect(page.getByTestId('customer-row-Sharma ji')).toContainText('₹750');
+    expect(errors).toEqual([]);
+  });
 });

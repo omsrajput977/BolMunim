@@ -15,15 +15,18 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
   const {
     snapshot,
     liveTranscript,
+    voiceErrorDetail,
     isListening,
     debugOpen,
     setDebugOpen,
+    startListening,
     submitTranscript,
     confirmCurrent,
     cancelCurrent,
     pickDisambiguation,
     triggerUndo,
     dismissQueryResult,
+    openQuickEntry,
     closeQuickEntry,
   } = useVoice();
 
@@ -84,7 +87,7 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-44 left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-[424px] z-40 bg-ink text-paper border-2 border-marigold rounded-bahi p-4"
+          className="fixed bottom-44 left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-[424px] z-[55] bg-ink text-paper border-2 border-marigold rounded-bahi p-4"
         >
           <div className="flex items-center justify-between gap-2 mb-2">
             <span className="text-sm font-bold text-marigold">
@@ -218,7 +221,7 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
               </div>
             )}
 
-            {/* Collapsible "Parsed as" debug panel (11.5) & inline voice-sim trigger */}
+            {/* Collapsible "Parsed as" debug panel (11.5) & inline voice/type reply */}
             <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
@@ -227,14 +230,23 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
               >
                 {t(lang, 'confirm.parsed_as')} ({snapshot.pending.parsed.confidence})
               </button>
-              <button
-                type="button"
-                data-testid="confirm-debug-reply"
-                onClick={() => setDebugOpen(true)}
-                className="text-sm text-bahi-red underline py-1 font-bold"
-              >
-                Maine yeh bola
-              </button>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => startListening(false)}
+                  className="text-sm text-ink underline py-1 font-bold"
+                >
+                  {isListening ? t(lang, 'replies.listening') : 'Speak reply'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="confirm-debug-reply"
+                  onClick={() => setDebugOpen(true)}
+                  className="text-sm text-bahi-red underline py-1 font-bold"
+                >
+                  Maine yeh bola
+                </button>
+              </div>
             </div>
             {showParsedDebug && (
               <pre className="mt-1 p-2.5 rounded-bahi bg-white border border-rule text-xs overflow-x-auto">
@@ -336,9 +348,28 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
       {snapshot.state === 'ERROR' && snapshot.lastSpokenText && (
         <div
           role="alert"
-          className="fixed bottom-44 left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-[424px] z-40 bg-red-50 border-2 border-bad text-bad rounded-bahi p-3.5 font-bold"
+          className="fixed bottom-44 left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-[424px] z-40 bg-red-50 border-2 border-bad text-bad rounded-bahi p-3.5 space-y-2"
         >
-          {snapshot.lastSpokenText}
+          <div className="font-bold">{snapshot.lastSpokenText}</div>
+          {voiceErrorDetail && (
+            <div className="text-sm text-ink font-medium">{voiceErrorDetail}</div>
+          )}
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setDebugOpen(true)}
+              className="min-h-[40px] px-3 rounded-bahi bg-ink text-paper text-sm font-bold"
+            >
+              Maine yeh bola
+            </button>
+            <button
+              type="button"
+              onClick={openQuickEntry}
+              className="min-h-[40px] px-3 rounded-bahi border border-ink text-ink text-sm font-bold bg-white"
+            >
+              {t(lang, 'quick_entry.title')}
+            </button>
+          </div>
         </div>
       )}
 

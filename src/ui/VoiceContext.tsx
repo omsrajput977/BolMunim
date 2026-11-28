@@ -22,7 +22,7 @@ import {
   type RecentSaveTracker,
 } from '@/dialogue/stateMachine';
 import { reverseLedgerGroup } from '@/db/outbox';
-import { WebSpeechSttProvider } from '@/voice/webSpeechStt';
+import { SttError, WebSpeechSttProvider } from '@/voice/webSpeechStt';
 import { WebSpeechTtsProvider, playSuccessChime } from '@/voice/webSpeechTts';
 import { clearLocalInboxQueue, createInboxStore } from '@/db/inboxStore';
 import { runSyncCycle } from '@/db/sync';
@@ -32,6 +32,7 @@ import { t } from '@/i18n';
 interface VoiceContextValue {
   snapshot: DialogueSnapshot;
   liveTranscript: string;
+  voiceErrorDetail: string | null;
   isListening: boolean;
   isOffline: boolean;
   debugOpen: boolean;
@@ -69,6 +70,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
   snapshotRef.current = snapshot;
 
   const [liveTranscript, setLiveTranscript] = useState('');
+  const [voiceErrorDetail, setVoiceErrorDetail] = useState<string | null>(null);
   const [isListening, setIsListening] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
   const [debugOpen, setDebugOpen] = useState(false);
@@ -270,6 +272,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       if (!cleaned) return;
 
       clearAwaitTimer();
+      setVoiceErrorDetail(null);
       const meta = await getActiveShopMeta();
 
       setSnapshot((prev) => ({ ...prev, state: 'PROCESSING' }));
@@ -319,6 +322,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
   const confirmCurrent = useCallback(
     async (overrideAmountPaise?: number) => {
       clearAwaitTimer();
+      setVoiceErrorDetail(null);
       const meta = await getActiveShopMeta();
       const res = await confirmPendingAction(db, snapshotRef.current, {
         enteredBy: meta.enteredBy,
@@ -373,6 +377,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
   const pickDisambiguation = useCallback(
     async (opt: DisambiguateOption) => {
       clearAwaitTimer();
+      setVoiceErrorDetail(null);
       const meta = await getActiveShopMeta();
       const res = await selectDisambiguationOption(db, snapshotRef.current, opt, {
         enteredBy: meta.enteredBy,
@@ -457,6 +462,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       // Barge-in: immediately stop speaking if owner taps mic
       ttsRef.current?.stop();
       clearAwaitTimer();
+      setVoiceErrorDetail(null);
 
       const meta = await getActiveShopMeta();
 
@@ -466,7 +472,9 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (!sttRef.current?.isSupported()) {
-        // Browser lacks Web Speech API -> open debug / quick input seamlessly
+        setVoiceErrorDetail(
+          'Web Speech recognition is not supported in this browser (use Chrome on desktop/Android, or type via "Maine yeh bola").'
+        );
         setDebugOpen(true);
         return;
       }
@@ -486,6 +494,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
           await submitTranscript(result.transcript, 'mic');
         } else {
           const msg = t(meta.lang, 'replies.unclear');
+          setVoiceErrorDetail('No speech detected — speak closer to the mic or tap "Maine yeh bola".');
           setSnapshot((prev) => {
             const nextErr = prev.consecutiveErrors + 1;
             return {
@@ -498,8 +507,25 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
           });
           await speakText(msg, meta.lang);
         }
-      } catch {
+      } catch (err) {
         setIsListening(false);
+        const code = err instanceof SttError ? err.code : 'unknown';
+        let detail = `Mic error (${code}).`;
+        if (code === 'not-allowed' || code === 'service-not-allowed') {
+          detail =
+            'Microphone blocked. Allow Microphone for http://localhost:3000 in browser settings and macOS System Settings -> Privacy & Security -> Microphone.';
+        } else if (code === 'insecure-context') {
+          detail =
+            'Open http://localhost:3000 (not an http:// IP address) so the browser allows microphone access.';
+        } else if (code === 'network') {
+          detail =
+            'Browser speech server blocked/unreachable (common in Brave/Arc or restricted networks). Use Chrome or tap "Maine yeh bola".';
+        } else if (code === 'audio-capture') {
+          detail = 'No microphone detected. Check macOS Sound Input settings.';
+        } else if (code === 'no-speech') {
+          detail = 'No speech heard. Tap mic and speak right away, or use "Maine yeh bola".';
+        }
+        setVoiceErrorDetail(detail);
         const msg = t(meta.lang, 'replies.unclear');
         setSnapshot((prev) => {
           const nextErr = prev.consecutiveErrors + 1;
@@ -526,6 +552,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       value={{
         snapshot,
         liveTranscript,
+        voiceErrorDetail,
         isListening,
         isOffline,
         debugOpen,
