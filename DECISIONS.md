@@ -51,5 +51,14 @@ This document records implementation choices made where the specification allows
 13. **Dual-Channel `LocalDemoInbox` (`src/db/inboxStore.ts` + `/api/inbox/[slug]`)**
     - Customer submissions on `/order/[slug]` broadcast immediately over `BroadcastChannel` + `localStorage` for instant zero-key demo sync AND post best-effort to `/api/inbox/[slug]` (with Zod validation, IP rate-limiting, size cap, and honeypot protection).
 
+## Phase 4: Bol-Stock (Inventory, Expiry, Shrinkage, Suppliers & Schemes)
+
+14. **Unknown Stock vs Zero Stock (`src/domain/stock.ts` & `src/domain/ledger.ts`)**
+    - Items without any `StockMovement` report `stock = null` ("stock pata nahi") rather than `0`, ensuring un-initialized inventory never appears falsely empty or goes negative.
+
+15. **Delivery Mismatch Detection (`src/domain/stock.ts`)**
+    - Receiving fewer units than ordered against a `SENT` `SupplierOrder` records actual `PURCHASE` stock movements, appends the mismatch delta inside `order.receipts`, and transitions status to `PARTIALLY_RECEIVED` until fulfilled.
+
+
 
 

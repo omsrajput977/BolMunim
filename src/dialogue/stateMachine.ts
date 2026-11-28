@@ -26,6 +26,8 @@ import {
   computeCustomerFifoAgeing,
   computeTrustScore,
   getCustomerBalancePaise,
+  getSupplierPayablePaise,
+  toBaseUnitQty,
 } from '@/domain/ledger';
 import {
   commitWriteOff,
@@ -42,6 +44,24 @@ import {
   resolveAndPriceOrderLines,
   transitionCustomerOrderStatus,
 } from '@/domain/order';
+import {
+  addStockBatch,
+  commitSupplierPayment,
+  compareSupplierPrices,
+  computeItemStockStatuses,
+  createSupplierOrder,
+  getDeadStockItems,
+  getExpiringBatches,
+  getWeeklyMissedDemandRanking,
+  logMissedDemand,
+  markItemOutOfStock,
+  receiveSupplierDelivery,
+  recordSupplierScheme,
+  reorderAllLowStock,
+  setItemLowStockLevel,
+  setItemStockCount,
+  updateItemPriceAndQuote,
+} from '@/domain/stock';
 import type { CustomerOrderStatus } from '@/db/types';
 import {
   commitAddCredit,
@@ -527,12 +547,34 @@ async function prepareIntentForDialogue(
   navigateTo?: string;
   recentSave?: RecentSaveTracker | null;
 }> {
-  const { lang, settings, customers, items, helpers, entries, nowDate, source } = ctx;
+  const { lang, settings, customers, items, suppliers, helpers, entries, nowDate, source } = ctx;
   const nowIso = nowDate.toISOString();
 
   // --- QUERY INTENTS (no confirmation required) ---
   if (intent.type === 'QUERY_BALANCE') {
     const rawCustomer = String(intent.slots.customer ?? '').trim();
+    if (intent.slots.isSupplier && rawCustomer) {
+      const sRes = resolveSupplier(rawCustomer, suppliers);
+      if (sRes.status === 'matched') {
+        const payable = getSupplierPayablePaise(entries, sRes.entity.id);
+        const reply = t(lang, 'replies.supplier_payable_reply', {
+          supplier: sRes.entity.name,
+          amount: Math.round(payable / 100),
+        });
+        return {
+          snapshot: {
+            ...prev,
+            state: 'SPEAKING',
+            pending: null,
+            lastSpokenText: reply,
+            lastParseResult: parsed,
+          },
+          speakText: reply,
+          didSave: false,
+          navigateTo: '/stock',
+        };
+      }
+    }
     if (!rawCustomer) {
       const reply = t(lang, 'replies.ask_customer');
       return {
@@ -726,6 +768,74 @@ async function prepareIntentForDialogue(
           lastParseResult: parsed,
           consecutiveErrors: 0,
           lastQueryResult: { title: hRes.entity.name, body: reply },
+        },
+        speakText: reply,
+        didSave: false,
+      };
+    }
+  }
+
+  // Stock queries (S3, S4, S5, S11, S12)
+  if (intent.type === 'QUERY_STOCK') {
+    const filter = String(intent.slots.filter ?? 'low');
+    const movements = await db.stockMovements.toArray();
+    let reply = '';
+    if (filter === 'dead') {
+      const dead = getDeadStockItems(items, movements, nowDate, 30);
+      const names = dead.slice(0, 5).map((d) => `${d.item.name} (₹${Math.round(d.lockedValuePaise / 100)})`).join(', ');
+      reply = names ? `Nahi bik raha: ${names}` : t(lang, 'replies.stock_all_ok_reply');
+    } else if (filter === 'expiring') {
+      const batches = await db.stockBatches.toArray();
+      const exp = getExpiringBatches(batches, items, nowDate, 7);
+      const names = exp.slice(0, 5).map((e) => `${e.item.name} (${e.daysLeft}d)`).join(', ');
+      reply = names ? `Expiring soon: ${names}` : t(lang, 'replies.stock_all_ok_reply');
+    } else if (filter === 'missed') {
+      const missed = await db.missedDemands.toArray();
+      const ranked = getWeeklyMissedDemandRanking(missed, nowDate);
+      const names = ranked.slice(0, 5).map((m) => `${m.name} (${m.count}x)`).join(', ');
+      reply = names ? `Maang: ${names}` : t(lang, 'replies.stock_all_ok_reply');
+    } else {
+      const statuses = computeItemStockStatuses(items, movements, nowDate).filter((s) => s.isLow);
+      const names = statuses.slice(0, 5).map((s) => `${s.item.name} (${s.stock} ${s.item.unit})`).join(', ');
+      reply = names ? t(lang, 'replies.stock_low_reply', { items: names }) : t(lang, 'replies.stock_all_ok_reply');
+    }
+    return {
+      snapshot: {
+        ...prev,
+        state: 'SPEAKING',
+        pending: null,
+        lastSpokenText: reply,
+        lastParseResult: parsed,
+        lastQueryResult: { title: t(lang, 'tabs.stock'), body: reply },
+      },
+      speakText: reply,
+      didSave: false,
+      navigateTo: '/stock',
+    };
+  }
+
+  if (intent.type === 'QUERY_PRICE_COMPARE') {
+    const rawItem = String(intent.slots.item ?? '').trim();
+    const iRes = resolveItem(rawItem, items);
+    if (iRes.status === 'matched') {
+      const quotes = await db.supplierQuotes.toArray();
+      const compared = compareSupplierPrices(iRes.entity.id, quotes, suppliers);
+      const best = compared[0];
+      const reply = best
+        ? t(lang, 'replies.price_compare_reply', {
+            item: iRes.entity.name,
+            supplier: best.supplier.name,
+            rate: Math.round(best.ratePaise / 100),
+          })
+        : t(lang, 'replies.stock_all_ok_reply');
+      return {
+        snapshot: {
+          ...prev,
+          state: 'SPEAKING',
+          pending: null,
+          lastSpokenText: reply,
+          lastParseResult: parsed,
+          lastQueryResult: { title: iRes.entity.name, body: reply },
         },
         speakText: reply,
         didSave: false,
@@ -999,6 +1109,24 @@ async function prepareIntentForDialogue(
     }
   }
 
+  // Resolve supplier if supplier-related intent
+  let resolvedSupplier: Supplier | undefined;
+  if (
+    [
+      'CREATE_SUPPLIER_ORDER',
+      'SUPPLIER_PAYMENT',
+      'UPDATE_PRICE',
+      'RECORD_SCHEME',
+      'RECEIVE_DELIVERY',
+    ].includes(intent.type)
+  ) {
+    const supRaw = String(intent.slots.supplier ?? '').trim();
+    if (supRaw) {
+      const sRes = resolveSupplier(supRaw, suppliers);
+      if (sRes.status === 'matched') resolvedSupplier = sRes.entity;
+    }
+  }
+
   // Risk checks
   const rupees = typeof amountPaise === 'number' ? Math.round(amountPaise / 100) : 0;
   let confirmKind: ConfirmKind = 'standard';
@@ -1225,6 +1353,122 @@ async function prepareIntentForDialogue(
           status: 'REPEAT',
         });
         break;
+      case 'SET_STOCK':
+        readBackText = t(lang, 'replies.confirm_stock_set', {
+          item: String(intent.slots.item ?? ''),
+          qty: Number(intent.slots.qty ?? 0),
+          unit: String(intent.slots.unit ?? 'pcs'),
+        });
+        break;
+      case 'SET_LOW_STOCK_LEVEL':
+        readBackText = t(lang, 'replies.confirm_stock_set', {
+          item: String(intent.slots.item ?? ''),
+          qty: Number(intent.slots.qty ?? 0),
+          unit: 'min',
+        });
+        break;
+      case 'MARK_LOW_STOCK':
+        readBackText = t(lang, 'replies.confirm_stock_low', {
+          item: String(intent.slots.item ?? ''),
+        });
+        break;
+      case 'SET_EXPIRY':
+        readBackText = t(lang, 'replies.confirm_expiry', {
+          item: String(intent.slots.item ?? ''),
+          date: String(intent.slots.expiryDate ?? ''),
+        });
+        break;
+      case 'LOG_MISSED_DEMAND':
+        readBackText = t(lang, 'replies.confirm_missed_demand', {
+          item: String(intent.slots.itemOrBrand ?? ''),
+        });
+        break;
+      case 'CREATE_SUPPLIER_ORDER': {
+        if (intent.slots.reorderAll) {
+          readBackText = t(lang, 'replies.confirm_supplier_order', {
+            supplier: 'All low-stock suppliers',
+            items: 'Kam stock items',
+          });
+        } else {
+          const orderLines =
+            (intent.slots.lines as { name: string; qty: number; unit: Unit }[] | undefined) ?? [];
+          const itemsDesc = orderLines.map((l) => `${l.qty} ${l.unit} ${l.name}`).join(', ');
+          let base = t(lang, 'replies.confirm_supplier_order', {
+            supplier: resolvedSupplier?.name ?? String(intent.slots.supplier ?? ''),
+            items: itemsDesc,
+          });
+          if (resolvedSupplier && orderLines[0]) {
+            const matchedItem = resolveItem(orderLines[0].name, items);
+            if (matchedItem.status === 'matched') {
+              const allSchemes = await db.schemes.toArray();
+              const activeScheme = allSchemes.find(
+                (sc) =>
+                  sc.supplierId === resolvedSupplier!.id &&
+                  sc.itemId === matchedItem.entity.id
+              );
+              if (activeScheme) {
+                base +=
+                  ' ' +
+                  t(lang, 'replies.scheme_hint', {
+                    supplier: resolvedSupplier.name,
+                    buy: activeScheme.buyQty,
+                    free: activeScheme.freeQty,
+                  });
+              }
+            }
+          }
+          readBackText = base;
+        }
+        break;
+      }
+      case 'RECEIVE_DELIVERY': {
+        const recLines =
+          (intent.slots.lines as { name: string; qty: number; unit: Unit }[] | undefined) ?? [];
+        const itemsDesc = recLines.map((l) => `${l.qty} ${l.unit} ${l.name}`).join(', ');
+        // Check if an open supplier order exists with mismatch
+        let mismatchHint = '';
+        if (recLines[0]) {
+          const matchedItem = resolveItem(recLines[0].name, items);
+          if (matchedItem.status === 'matched') {
+            const supOrders = await db.supplierOrders.toArray();
+            const open = supOrders.find(
+              (o) =>
+                (o.status === 'SENT' || o.status === 'PARTIALLY_RECEIVED') &&
+                o.lines.some((ol) => ol.itemId === matchedItem.entity.id)
+            );
+            const openLine = open?.lines.find((ol) => ol.itemId === matchedItem.entity.id);
+            if (openLine && recLines[0].qty < openLine.qty) {
+              mismatchHint = t(lang, 'replies.delivery_mismatch', {
+                ordered: openLine.qty,
+                received: recLines[0].qty,
+                missing: openLine.qty - recLines[0].qty,
+              });
+            }
+          }
+        }
+        readBackText =
+          mismatchHint || t(lang, 'replies.confirm_delivery', { items: itemsDesc });
+        break;
+      }
+      case 'SUPPLIER_PAYMENT':
+        readBackText = t(lang, 'replies.confirm_supplier_payment', {
+          name: resolvedSupplier?.name ?? String(intent.slots.supplier ?? ''),
+          amount: rupees,
+        });
+        break;
+      case 'UPDATE_PRICE':
+        readBackText = t(lang, 'replies.confirm_price_update', {
+          item: String(intent.slots.item ?? ''),
+          amount: Math.round(Number(intent.slots.costPaise ?? 0) / 100),
+        });
+        break;
+      case 'RECORD_SCHEME':
+        readBackText = t(lang, 'replies.confirm_scheme', {
+          supplier: resolvedSupplier?.name ?? String(intent.slots.supplier ?? ''),
+          buy: Number(intent.slots.buyQty ?? 0),
+          free: Number(intent.slots.freeQty ?? 0),
+        });
+        break;
       default:
         readBackText = t(lang, 'replies.confirm_credit', {
           name: resolvedCustomer?.name ?? '',
@@ -1240,8 +1484,10 @@ async function prepareIntentForDialogue(
     readBackText,
     amountPaise,
     amountWords,
-    entityName: resolvedCustomer?.name ?? resolvedHelper?.name,
+    entityName:
+      resolvedCustomer?.name ?? resolvedSupplier?.name ?? resolvedHelper?.name,
     resolvedCustomer,
+    resolvedSupplier,
     resolvedHelper,
     resolvedLines,
     creditWarningText,
@@ -1621,6 +1867,183 @@ export async function confirmPendingAction(
         await repeatCustomerOrder(db, pending.resolvedCustomer, enteredBy, nowIso);
       }
       break;
+
+    case 'SET_STOCK': {
+      const allItems = await db.items.toArray();
+      const iRes = resolveItem(String(pending.intent.slots.item ?? ''), allItems);
+      if (iRes.status === 'matched') {
+        const res = await setItemStockCount(db, {
+          item: iRes.entity,
+          qty: Number(pending.intent.slots.qty ?? 0),
+          unit: pending.intent.slots.unit as Unit | undefined,
+          nowIso,
+        });
+        if (res.shortage > 0 && res.expected !== null) {
+          const factor = iRes.entity.unitConversions?.bag && pending.intent.slots.unit === 'bag'
+            ? iRes.entity.unitConversions.bag
+            : 1;
+          const shortReply = t(lang, 'replies.stock_short', {
+            expected: Math.round(res.expected / factor),
+            actual: Math.round(res.actualBase / factor),
+          });
+          return {
+            snapshot: { ...prev, state: 'SPEAKING', pending: null, lastSpokenText: shortReply },
+            speakText: shortReply,
+            didSave: true,
+          };
+        }
+      }
+      break;
+    }
+
+    case 'SET_LOW_STOCK_LEVEL': {
+      const allItems = await db.items.toArray();
+      const iRes = resolveItem(String(pending.intent.slots.item ?? ''), allItems);
+      if (iRes.status === 'matched') {
+        await setItemLowStockLevel(db, iRes.entity, Number(pending.intent.slots.qty ?? 5));
+      }
+      break;
+    }
+
+    case 'MARK_LOW_STOCK': {
+      const allItems = await db.items.toArray();
+      const iRes = resolveItem(String(pending.intent.slots.item ?? ''), allItems);
+      if (iRes.status === 'matched') {
+        await markItemOutOfStock(db, iRes.entity, nowIso);
+      }
+      break;
+    }
+
+    case 'SET_EXPIRY': {
+      const allItems = await db.items.toArray();
+      const iRes = resolveItem(String(pending.intent.slots.item ?? ''), allItems);
+      if (iRes.status === 'matched' && typeof pending.intent.slots.expiryDate === 'string') {
+        await addStockBatch(db, {
+          itemId: iRes.entity.id,
+          expiryDate: pending.intent.slots.expiryDate,
+          nowIso,
+        });
+      }
+      break;
+    }
+
+    case 'LOG_MISSED_DEMAND':
+      await logMissedDemand(
+        db,
+        String(pending.intent.slots.itemOrBrand ?? pending.parsed.transcript),
+        undefined,
+        undefined,
+        nowIso
+      );
+      break;
+
+    case 'CREATE_SUPPLIER_ORDER':
+      if (pending.intent.slots.reorderAll) {
+        await reorderAllLowStock(db, nowDate);
+      } else if (pending.resolvedSupplier) {
+        const allItems = await db.items.toArray();
+        const rawLines =
+          (pending.intent.slots.lines as { name: string; qty: number; unit: Unit }[] | undefined) ?? [];
+        const resolved = rawLines
+          .map((l) => {
+            const m = resolveItem(l.name, allItems);
+            return m.status === 'matched' ? { itemId: m.entity.id, qty: l.qty, unit: l.unit } : null;
+          })
+          .filter((x): x is { itemId: string; qty: number; unit: Unit } => x !== null);
+        if (resolved.length > 0) {
+          await createSupplierOrder(db, {
+            supplierId: pending.resolvedSupplier.id,
+            lines: resolved,
+            nowIso,
+          });
+        }
+      }
+      return {
+        snapshot: { ...prev, state: 'IDLE', pending: null, lastSpokenText: t(lang, 'replies.saved') },
+        speakText: t(lang, 'replies.saved'),
+        didSave: true,
+        navigateTo: '/stock',
+      };
+
+    case 'RECEIVE_DELIVERY': {
+      const allItems = await db.items.toArray();
+      const rawLines =
+        (pending.intent.slots.lines as { name: string; qty: number; unit: Unit }[] | undefined) ?? [];
+      const resolved = rawLines
+        .map((l) => {
+          const m = resolveItem(l.name, allItems);
+          return m.status === 'matched' ? { item: m.entity, qty: l.qty, unit: l.unit } : null;
+        })
+        .filter((x): x is { item: Item; qty: number; unit: Unit } => x !== null);
+      if (resolved.length > 0) {
+        await receiveSupplierDelivery(db, {
+          supplierId: pending.resolvedSupplier?.id,
+          lines: resolved,
+          amountPaise: pending.intent.slots.amountPaise as number | undefined,
+          mode: (pending.intent.slots.mode as 'cash' | 'upi') ?? 'credit',
+          enteredBy,
+          nowIso,
+        });
+      }
+      break;
+    }
+
+    case 'SUPPLIER_PAYMENT':
+      if (pending.resolvedSupplier) {
+        const supRes = await commitSupplierPayment(db, {
+          supplierId: pending.resolvedSupplier.id,
+          supplierName: pending.resolvedSupplier.name,
+          amountPaise: effectiveAmount,
+          mode: (pending.intent.slots.mode as 'cash' | 'upi') ?? 'cash',
+          enteredBy,
+          voiceLogId: logId,
+          nowIso,
+        });
+        result = {
+          groupId: supRes.groupId,
+          entries: [],
+          stockMovements: [],
+          replyKey: 'replies.saved',
+          replyParams: {},
+        };
+      }
+      break;
+
+    case 'UPDATE_PRICE': {
+      const allItems = await db.items.toArray();
+      const iRes = resolveItem(String(pending.intent.slots.item ?? ''), allItems);
+      if (iRes.status === 'matched') {
+        const priceRes = await updateItemPriceAndQuote(db, {
+          item: iRes.entity,
+          costPaise: pending.intent.slots.costPaise as number | undefined,
+          supplierId: pending.resolvedSupplier?.id,
+          nowIso,
+        });
+        if (priceRes.lowMarginWarning && priceRes.marginPct !== null) {
+          const warnReply = t(lang, 'replies.margin_low_hint', { margin: priceRes.marginPct });
+          return {
+            snapshot: { ...prev, state: 'SPEAKING', pending: null, lastSpokenText: warnReply },
+            speakText: warnReply,
+            didSave: true,
+          };
+        }
+      }
+      break;
+    }
+
+    case 'RECORD_SCHEME': {
+      const allItems = await db.items.toArray();
+      const iRes = resolveItem(String(pending.intent.slots.item ?? ''), allItems);
+      if (pending.resolvedSupplier && iRes.status === 'matched') {
+        await recordSupplierScheme(db, {
+          supplierId: pending.resolvedSupplier.id,
+          itemId: iRes.entity.id,
+          buyQty: Number(pending.intent.slots.buyQty ?? 1),
+          freeQty: Number(pending.intent.slots.freeQty ?? 1),
+        });
+      }
+      break;
+    }
   }
 
   const reply = result

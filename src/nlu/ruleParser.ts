@@ -585,7 +585,9 @@ function parseSingleClause(
   if (/\border\s+(?:bhejo|banao|karo)\b/.test(norm) && /\bko\b/.test(norm)) {
     // "atta kam hai Ramesh ko 5 bag ka order bhejo"
     const lines = extractItemLines(norm);
-    const koMatch = norm.match(/(?:hai\s+)?([a-z\s]+?)\s+ko\s+\d/);
+    const afterHaiMatch = norm.match(/\b(?:hai|hain)\s+([a-z\s]+?)\s+ko\s+\d/);
+    const koMatch =
+      afterHaiMatch ?? norm.match(/\b([a-z]+(?:\s+(?:traders|wholesale|distributors))?)\s+ko\s+\d/);
     let supplier = koMatch ? titleCaseName(cleanEntityPhrase(koMatch[1])) : undefined;
     if (!supplier && context?.suppliers) {
       for (const s of context.suppliers) {
