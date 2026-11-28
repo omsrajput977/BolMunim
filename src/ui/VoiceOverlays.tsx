@@ -27,6 +27,12 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
     closeQuickEntry,
   } = useVoice();
 
+  const db = getDb();
+  const pendingVoices = useLiveQuery(
+    () => db.pendingVoices.where('status').equals('processed').toArray(),
+    [],
+    []
+  );
   const [debugText, setDebugText] = useState('');
   const [showParsedDebug, setShowParsedDebug] = useState(false);
 
@@ -35,6 +41,44 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
 
   return (
     <>
+      {/* Pending confirmation tray for queued offline audio (never auto-commits) */}
+      {pendingVoices.length > 0 && (
+        <div
+          data-testid="pending-voice-tray"
+          className="mx-4 mt-2 p-3 rounded-bahi border-2 border-marigold bg-amber-50/70 space-y-2"
+        >
+          <div className="font-bold text-sm text-warn">
+            Pending confirmation ({pendingVoices.length})
+          </div>
+          {pendingVoices.map((pv) => (
+            <div
+              key={pv.id}
+              className="p-2 rounded-bahi bg-white border border-rule flex items-center justify-between gap-2 text-sm"
+            >
+              <span className="truncate">&ldquo;{pv.transcript}&rdquo;</span>
+              <div className="flex gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await db.pendingVoices.delete(pv.id);
+                    if (pv.transcript) await submitTranscript(pv.transcript, 'voice_note');
+                  }}
+                  className="min-h-[38px] px-2.5 rounded-bahi bg-ok text-paper font-bold text-xs"
+                >
+                  Confirm
+                </button>
+                <button
+                  type="button"
+                  onClick={() => db.pendingVoices.delete(pv.id)}
+                  className="min-h-[38px] px-2 rounded-bahi border border-rule text-xs font-bold"
+                >
+                  {t(lang, 'common.skip')}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       {/* Listening live transcript & 8-bar waveform */}
       {isListening && (
         <div

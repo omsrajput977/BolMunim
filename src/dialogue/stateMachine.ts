@@ -235,7 +235,7 @@ export async function processTranscriptTurn(
     db.ledgerEntries.toArray(),
   ]);
 
-  const parsed = options.overrideParser
+  let parsed = options.overrideParser
     ? await options.overrideParser(transcript, lang)
     : parseWithRules(transcript, lang, {
         customers: customers.map((c) => c.name),
@@ -244,6 +244,38 @@ export async function processTranscriptTurn(
         helpers: helpers.map((h) => h.name),
         today: nowDate,
       });
+
+  // Fallback to /api/parse (LLM) when RuleParser confidence < 0.85 and online (Section 6.1.4)
+  if (
+    !options.overrideParser &&
+    parsed.confidence < 0.85 &&
+    typeof window !== 'undefined' &&
+    typeof navigator !== 'undefined' &&
+    navigator.onLine
+  ) {
+    try {
+      const res = await fetch('/api/parse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          transcript,
+          lang_hint: lang,
+          today: nowDate.toISOString(),
+          context: {
+            customers: customers.slice(0, 50).map((c) => c.name),
+            items: items.slice(0, 80).map((i) => i.name),
+            suppliers: suppliers.slice(0, 30).map((s) => s.name),
+          },
+        }),
+      });
+      const json = (await res.json()) as { ok: boolean; data?: ParseResult };
+      if (json.ok && json.data && json.data.confidence > parsed.confidence) {
+        parsed = json.data;
+      }
+    } catch {
+      // Keep RuleParser fallback cleanly
+    }
+  }
 
   const primary = parsed.intents[0];
 

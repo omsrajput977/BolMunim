@@ -207,6 +207,70 @@ export default function SettingsPage() {
             className="w-6 h-6 accent-bahi-red"
           />
         </label>
+
+        <label className="flex items-center justify-between gap-3 cursor-pointer pt-2 border-t border-rule">
+          <div>
+            <div className="font-bold">Opt-in cloud backup sync</div>
+            <div className="text-sm text-ink/75">
+              Data stays on device by default. Enable to sync backup when Supabase is configured.
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={Boolean(shop.settings.cloudSyncConsent)}
+            onChange={(e) => updateSettings({ cloudSyncConsent: e.target.checked })}
+            className="w-6 h-6 accent-bahi-red shrink-0"
+          />
+        </label>
+
+        <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-rule">
+          <label className="block">
+            <span className="text-xs font-bold">Overdue days</span>
+            <input
+              type="number"
+              value={shop.settings.overdueAfterDays}
+              onChange={(e) =>
+                updateSettings({ overdueAfterDays: Math.max(1, Number(e.target.value) || 7) })
+              }
+              className="w-full min-h-[44px] px-2 mt-1 rounded-bahi border border-rule"
+            />
+          </label>
+          <label className="block">
+            <span className="text-xs font-bold">High amount (₹)</span>
+            <input
+              type="number"
+              value={Math.round(shop.settings.highAmountThresholdPaise / 100)}
+              onChange={(e) =>
+                updateSettings({
+                  highAmountThresholdPaise: Math.max(10000, (Number(e.target.value) || 10000) * 100),
+                })
+              }
+              className="w-full min-h-[44px] px-2 mt-1 rounded-bahi border border-rule"
+            />
+          </label>
+          <label className="block">
+            <span className="text-xs font-bold">Max reminders / week</span>
+            <input
+              type="number"
+              value={shop.settings.maxRemindersPerWeek}
+              onChange={(e) =>
+                updateSettings({ maxRemindersPerWeek: Math.max(1, Number(e.target.value) || 1) })
+              }
+              className="w-full min-h-[44px] px-2 mt-1 rounded-bahi border border-rule"
+            />
+          </label>
+          <label className="block">
+            <span className="text-xs font-bold">Target margin (%)</span>
+            <input
+              type="number"
+              value={shop.settings.targetMarginPct}
+              onChange={(e) =>
+                updateSettings({ targetMarginPct: Math.max(1, Number(e.target.value) || 15) })
+              }
+              className="w-full min-h-[44px] px-2 mt-1 rounded-bahi border border-rule"
+            />
+          </label>
+        </div>
       </section>
 
       <section className="p-4 rounded-bahi border border-rule bg-white space-y-3">

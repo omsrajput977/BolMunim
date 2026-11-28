@@ -67,6 +67,18 @@ This document records implementation choices made where the specification allows
 17. **Hand-Drawn SVG Charts (`app/(shell)/hisaab/page.tsx`)**
     - Peak hours (24-bar chart), 7-day trend line, and expense breakdown bars are rendered with pure inline SVG to stay well below the 200 KB gzipped bundle budget on low-end Android devices.
 
+## Phase 6: Hardening, LLM/STT Routes, Offline Sync & Language Switching
+
+18. **Server-Only LLM & Audio STT Routes (`app/api/parse`, `app/api/stt-file`)**
+    - All API keys stay strictly server-side. `/api/parse` enforces Zod schema validation on both request and LLM response (retrying once before falling back to `RuleParser`) and strips everything except transcript, date, and top entity names. `/api/stt-file` processes audio in memory without storing files on disk.
+
+19. **Opt-In Cloud Sync & Outbox Draining (`src/db/sync.ts`, `app/api/sync/*`)**
+    - Local Dexie remains the source of truth. When online, `/api/sync/push` drains `SyncOutbox` idempotently (into Supabase if configured, or a local mirror otherwise), while remote `/api/sync/pull` merges are gated by the owner's explicit `cloudSyncConsent` toggle in Settings.
+
+20. **Offline `PendingVoice` Safety (`src/ui/VoiceContext.tsx` & `src/ui/VoiceOverlays.tsx`)**
+    - Queued offline audio processed after reconnect is placed in the **"Pending confirmation"** tray (`status: 'processed'`) and requires an explicit owner tap before entering the confirmation sheet—never auto-committing ledger entries.
+
+
 
 
 

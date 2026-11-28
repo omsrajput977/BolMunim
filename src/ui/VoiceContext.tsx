@@ -25,6 +25,8 @@ import { reverseLedgerGroup } from '@/db/outbox';
 import { WebSpeechSttProvider } from '@/voice/webSpeechStt';
 import { WebSpeechTtsProvider, playSuccessChime } from '@/voice/webSpeechTts';
 import { clearLocalInboxQueue, createInboxStore } from '@/db/inboxStore';
+import { runSyncCycle } from '@/db/sync';
+import { parseWithRules } from '@/nlu/ruleParser';
 import { t } from '@/i18n';
 
 interface VoiceContextValue {
@@ -77,14 +79,59 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
   const awaitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const undoTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const processQueuedOfflineVoices = useCallback(async () => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    const queued = await db.pendingVoices.where('status').equals('queued').toArray();
+    for (const pv of queued) {
+      try {
+        const formData = new FormData();
+        formData.append('audio', pv.blob);
+        formData.append('lang', pv.lang);
+        const res = await fetch('/api/stt-file', { method: 'POST', body: formData });
+        const json = (await res.json()) as {
+          ok: boolean;
+          data?: { transcript: string; confidence: number };
+        };
+        if (json.ok && json.data?.transcript) {
+          const parsedResult = parseWithRules(json.data.transcript, pv.lang);
+          await db.pendingVoices.put({
+            ...pv,
+            status: 'processed',
+            transcript: json.data.transcript,
+            parsedResult,
+          });
+        } else {
+          await db.pendingVoices.put({ ...pv, status: 'failed' });
+        }
+      } catch {
+        // Keep queued for next reconnect
+      }
+    }
+  }, [db]);
+
   useEffect(() => {
     sttRef.current = new WebSpeechSttProvider();
     ttsRef.current = new WebSpeechTtsProvider();
 
-    const updateOnline = () => setIsOffline(!navigator.onLine);
-    updateOnline();
-    window.addEventListener('online', updateOnline);
-    window.addEventListener('offline', updateOnline);
+    const handleOnline = () => {
+      setIsOffline(false);
+      runSyncCycle(db).catch(() => undefined);
+      processQueuedOfflineVoices().catch(() => undefined);
+    };
+    const handleOffline = () => {
+      setIsOffline(true);
+    };
+
+    if (typeof navigator !== 'undefined') {
+      if (navigator.onLine) {
+        setIsOffline(false);
+        runSyncCycle(db).catch(() => undefined);
+      } else {
+        setIsOffline(true);
+      }
+    }
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
 
     // Subscribe to public order inbox (BroadcastChannel + /api/inbox/[slug] polling)
     let unsubInbox: (() => void) | null = null;
@@ -124,14 +171,14 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
     });
 
     return () => {
-      window.removeEventListener('online', updateOnline);
-      window.removeEventListener('offline', updateOnline);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
       if (awaitTimeoutRef.current) clearTimeout(awaitTimeoutRef.current);
       if (undoTimeoutRef.current) clearTimeout(undoTimeoutRef.current);
       if (unsubInbox) unsubInbox();
       if (pollTimer) clearInterval(pollTimer);
     };
-  }, [db]);
+  }, [db, processQueuedOfflineVoices]);
 
   const clearAwaitTimer = useCallback(() => {
     if (awaitTimeoutRef.current) {
@@ -243,6 +290,9 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
         if (res.snapshot.state === 'UNDO_WINDOW') {
           scheduleUndoWindowTimeout();
         }
+        if (typeof navigator !== 'undefined' && navigator.onLine) {
+          runSyncCycle(db).catch(() => undefined);
+        }
       }
 
       scheduleAwaitTimeout(res.snapshot.state);
@@ -283,6 +333,9 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
         playSuccessChime();
         if (res.snapshot.state === 'UNDO_WINDOW') {
           scheduleUndoWindowTimeout();
+        }
+        if (typeof navigator !== 'undefined' && navigator.onLine) {
+          runSyncCycle(db).catch(() => undefined);
         }
       }
       scheduleAwaitTimeout(res.snapshot.state);
