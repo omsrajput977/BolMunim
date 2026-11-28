@@ -37,6 +37,13 @@ import {
   setCustomerReminderOptOut,
 } from '@/domain/vasooli';
 import {
+  createCustomerOrder,
+  repeatCustomerOrder,
+  resolveAndPriceOrderLines,
+  transitionCustomerOrderStatus,
+} from '@/domain/order';
+import type { CustomerOrderStatus } from '@/db/types';
+import {
   commitAddCredit,
   commitHelperEvent,
   commitPersonalWithdrawal,
@@ -820,7 +827,10 @@ async function prepareIntentForDialogue(
     intent.type === 'PROMISE_TO_PAY' ||
     intent.type === 'WRITE_OFF' ||
     intent.type === 'SET_CREDIT_LIMIT' ||
-    intent.type === 'OPT_OUT_REMINDERS'
+    intent.type === 'OPT_OUT_REMINDERS' ||
+    intent.type === 'CREATE_ORDER' ||
+    intent.type === 'UPDATE_ORDER_STATUS' ||
+    intent.type === 'REPEAT_ORDER'
   ) {
     const rawCustomer = String(intent.slots.customer ?? '').trim();
     if (!rawCustomer) {
@@ -919,8 +929,15 @@ async function prepareIntentForDialogue(
     }
   }
 
-  // Compute missing amount for sale if item selling price is known
+  // Compute missing amount for sale or order if item selling prices are known
   let amountPaise = intent.slots.amountPaise as number | undefined;
+  if (intent.type === 'CREATE_ORDER') {
+    const orderLines =
+      (intent.slots.lines as { name: string; qty: number; unit: Unit }[] | undefined) ?? [];
+    const movements = await db.stockMovements.toArray();
+    const priced = resolveAndPriceOrderLines(orderLines, items, movements);
+    amountPaise = priced.totalPaise;
+  }
   if (
     intent.type === 'RECORD_SALE' &&
     (amountPaise === undefined || amountPaise <= 0) &&
@@ -1183,6 +1200,29 @@ async function prepareIntentForDialogue(
       case 'OPT_OUT_REMINDERS':
         readBackText = t(lang, 'replies.confirm_opt_out', {
           name: resolvedCustomer?.name ?? '',
+        });
+        break;
+      case 'CREATE_ORDER': {
+        const orderLines =
+          (intent.slots.lines as { name: string; qty: number; unit: Unit }[] | undefined) ?? [];
+        const itemsText = orderLines.map((l) => `${l.qty} ${l.unit} ${l.name}`).join(', ');
+        readBackText = t(lang, 'replies.confirm_order', {
+          name: resolvedCustomer?.name ?? '',
+          items: itemsText || 'order',
+          amount: rupees,
+        });
+        break;
+      }
+      case 'UPDATE_ORDER_STATUS':
+        readBackText = t(lang, 'replies.confirm_order_status', {
+          name: resolvedCustomer?.name ?? '',
+          status: String(intent.slots.status ?? ''),
+        });
+        break;
+      case 'REPEAT_ORDER':
+        readBackText = t(lang, 'replies.confirm_order_status', {
+          name: resolvedCustomer?.name ?? '',
+          status: 'REPEAT',
         });
         break;
       default:
@@ -1522,6 +1562,63 @@ export async function confirmPendingAction(
     case 'OPT_OUT_REMINDERS':
       if (pending.resolvedCustomer) {
         await setCustomerReminderOptOut(db, pending.resolvedCustomer.id, true);
+      }
+      break;
+
+    case 'CREATE_ORDER': {
+      const rawLines =
+        (pending.intent.slots.lines as { name: string; qty: number; unit: Unit }[] | undefined) ??
+        [];
+      await createCustomerOrder(db, {
+        customerId: pending.resolvedCustomer?.id,
+        customerNameRaw:
+          pending.resolvedCustomer?.name ?? String(pending.intent.slots.customer ?? 'Customer'),
+        source: 'owner_voice',
+        transcript: pending.parsed.transcript,
+        rawLines,
+        deliveryRequired: Boolean(pending.intent.slots.delivery),
+        enteredBy,
+        nowIso,
+      });
+      const savedReply = t(lang, 'replies.saved');
+      return {
+        snapshot: {
+          ...prev,
+          state: 'IDLE',
+          pending: null,
+          lastSpokenText: savedReply,
+          consecutiveErrors: 0,
+        },
+        speakText: savedReply,
+        didSave: true,
+        navigateTo: '/order',
+      };
+    }
+
+    case 'UPDATE_ORDER_STATUS':
+      if (pending.resolvedCustomer) {
+        const custOrders = await db.customerOrders
+          .where('customerId')
+          .equals(pending.resolvedCustomer.id)
+          .toArray();
+        const latest = custOrders.sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        )[0];
+        if (latest) {
+          await transitionCustomerOrderStatus(
+            db,
+            latest.id,
+            (pending.intent.slots.status as CustomerOrderStatus) ?? 'CONFIRMED',
+            enteredBy,
+            nowIso
+          );
+        }
+      }
+      break;
+
+    case 'REPEAT_ORDER':
+      if (pending.resolvedCustomer) {
+        await repeatCustomerOrder(db, pending.resolvedCustomer, enteredBy, nowIso);
       }
       break;
   }

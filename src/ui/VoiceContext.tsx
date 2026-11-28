@@ -24,6 +24,7 @@ import {
 import { reverseLedgerGroup } from '@/db/outbox';
 import { WebSpeechSttProvider } from '@/voice/webSpeechStt';
 import { WebSpeechTtsProvider, playSuccessChime } from '@/voice/webSpeechTts';
+import { clearLocalInboxQueue, createInboxStore } from '@/db/inboxStore';
 import { t } from '@/i18n';
 
 interface VoiceContextValue {
@@ -84,13 +85,53 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
     updateOnline();
     window.addEventListener('online', updateOnline);
     window.addEventListener('offline', updateOnline);
+
+    // Subscribe to public order inbox (BroadcastChannel + /api/inbox/[slug] polling)
+    let unsubInbox: (() => void) | null = null;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    const store = createInboxStore(false);
+
+    const ingestOrders = async (slug: string, ordersToSave: Awaited<ReturnType<typeof store.pullPending>>) => {
+      if (ordersToSave.length === 0) return;
+      let added = 0;
+      for (const ord of ordersToSave) {
+        const exists = await db.customerOrders.get(ord.id);
+        if (!exists) {
+          await db.customerOrders.put(ord);
+          added++;
+        }
+      }
+      clearLocalInboxQueue(
+        slug,
+        ordersToSave.map((o) => o.id)
+      );
+      if (added > 0) {
+        playSuccessChime();
+      }
+    };
+
+    db.shops.toArray().then((shops) => {
+      const slug = shops[0]?.slug ?? 'sai-kirana';
+      store.pullPending(slug).then((pending) => ingestOrders(slug, pending));
+      unsubInbox = store.subscribe(slug, (ord) => {
+        ingestOrders(slug, [ord]);
+      });
+      pollTimer = setInterval(() => {
+        if (navigator.onLine) {
+          store.pullPending(slug).then((pending) => ingestOrders(slug, pending));
+        }
+      }, 10_000);
+    });
+
     return () => {
       window.removeEventListener('online', updateOnline);
       window.removeEventListener('offline', updateOnline);
       if (awaitTimeoutRef.current) clearTimeout(awaitTimeoutRef.current);
       if (undoTimeoutRef.current) clearTimeout(undoTimeoutRef.current);
+      if (unsubInbox) unsubInbox();
+      if (pollTimer) clearInterval(pollTimer);
     };
-  }, []);
+  }, [db]);
 
   const clearAwaitTimer = useCallback(() => {
     if (awaitTimeoutRef.current) {

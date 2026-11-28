@@ -43,4 +43,13 @@ This document records implementation choices made where the specification allows
 11. **Draft Replacement on Re-Run (`src/domain/vasooli.ts`)**
     - Re-generating reminder drafts deletes stale un-sent `DRAFT` rows while keeping `SENT_MARKED` and `SKIPPED` rows permanently, preventing duplicate preview cards while preserving weekly cap and Level 1/Level 2 tone history.
 
+## Phase 3: Bol-Order (Voice Orders, Inbox, Public Link & QR Poster)
+
+12. **Stock Reservation Without Double Deduction (`src/domain/order.ts`)**
+    - Confirming an order records negative `ORDER` `StockMovement`s; settling a delivered order checks for existing `ORDER` reservations so stock is never deducted twice, and cancelling an order restores reserved stock via `RETURN` movements.
+
+13. **Dual-Channel `LocalDemoInbox` (`src/db/inboxStore.ts` + `/api/inbox/[slug]`)**
+    - Customer submissions on `/order/[slug]` broadcast immediately over `BroadcastChannel` + `localStorage` for instant zero-key demo sync AND post best-effort to `/api/inbox/[slug]` (with Zod validation, IP rate-limiting, size cap, and honeypot protection).
+
+
 
