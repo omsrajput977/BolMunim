@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
-import { useParams } from 'next/navigation';
+import React, { useEffect, useState } from 'react';
+import { useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { getDb } from '@/db/schema';
@@ -11,6 +11,7 @@ import {
   getActiveLedgerEntries,
 } from '@/domain/ledger';
 import { buildCustomerStatementText } from '@/domain/khata';
+import { setCustomerReminderOptOut } from '@/domain/vasooli';
 import {
   formatLocalDate,
   formatLocalTime,
@@ -23,6 +24,7 @@ import { CheckCircleIcon } from '@/ui/Icons';
 
 export default function CustomerDetailPage() {
   const params = useParams<{ id: string }>();
+  const searchParams = useSearchParams();
   const db = getDb();
 
   const shops = useLiveQuery(() => db.shops.toArray(), [], []);
@@ -32,6 +34,7 @@ export default function CustomerDetailPage() {
     [params.id],
     []
   );
+  const items = useLiveQuery(() => db.items.toArray(), [], []);
   const voiceLogs = useLiveQuery(() => db.voiceLogs.toArray(), [], []);
 
   const [statementText, setStatementText] = useState<string | null>(null);
@@ -39,6 +42,20 @@ export default function CustomerDetailPage() {
   const shop = shops[0];
   const lang = shop?.language ?? 'hi';
   const nativeDigits = Boolean(shop?.settings.nativeDigits);
+
+  useEffect(() => {
+    if (searchParams.get('statement') === '1' && customer && shop && !statementText) {
+      setStatementText(
+        buildCustomerStatementText({
+          shopName: shop.name,
+          customer,
+          entries,
+          lang: customer.language,
+          upiId: shop.upiId,
+        })
+      );
+    }
+  }, [customer, entries, searchParams, shop, statementText]);
 
   if (!customer) {
     return (
@@ -60,6 +77,30 @@ export default function CustomerDetailPage() {
   const activeCustEntries = getActiveLedgerEntries(entries).sort(
     (a, b) => new Date(b.at).getTime() - new Date(a.at).getTime()
   );
+
+  // Compute usual items and typical gap between purchases (O9)
+  const itemCounts = new Map<string, number>();
+  const itemById = new Map(items.map((it) => [it.id, it]));
+  const purchaseDates: number[] = [];
+  for (const e of activeCustEntries) {
+    if (e.lines && e.lines.length > 0) {
+      purchaseDates.push(new Date(e.at).getTime());
+      for (const l of e.lines) {
+        itemCounts.set(l.itemId, (itemCounts.get(l.itemId) ?? 0) + 1);
+      }
+    }
+  }
+  const usualItems = Array.from(itemCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4)
+    .map(([id]) => itemById.get(id)?.name)
+    .filter(Boolean) as string[];
+  let typicalGapDays: number | null = null;
+  if (purchaseDates.length >= 2) {
+    const sortedAsc = [...purchaseDates].sort((a, b) => a - b);
+    const totalSpanDays = (sortedAsc[sortedAsc.length - 1] - sortedAsc[0]) / 86400000;
+    typicalGapDays = Math.max(1, Math.round(totalSpanDays / (sortedAsc.length - 1)));
+  }
 
   const custLangName =
     SUPPORTED_LANGS.find((l) => l.code === customer.language)?.nativeName ??
@@ -114,6 +155,21 @@ export default function CustomerDetailPage() {
             Oldest unpaid: {ageing.oldestUnpaidDays} days
           </div>
         )}
+        {usualItems.length > 0 && (
+          <div className="text-sm text-ink/80 pt-1">
+            Usual items: {usualItems.join(', ')}
+            {typicalGapDays !== null ? ` (every ~${typicalGapDays}d)` : ''}
+          </div>
+        )}
+        <label className="flex items-center justify-between pt-2 border-t border-rule text-sm cursor-pointer">
+          <span>Reminders opted out</span>
+          <input
+            type="checkbox"
+            checked={customer.remindersOptOut}
+            onChange={(e) => setCustomerReminderOptOut(db, customer.id, e.target.checked)}
+            className="w-5 h-5 accent-bahi-red"
+          />
+        </label>
       </section>
 
       <div className="grid grid-cols-2 gap-3">

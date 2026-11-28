@@ -38,3 +38,9 @@ This document records implementation choices made where the specification allows
 10. **Today's Seeded Entries Relative to `referenceDate` (`src/data/seed.ts`)**
     - Today's (`daysAgo === 0`) seeded sales are distributed strictly in the past between midnight IST and `referenceDate` so newly recorded voice entries always appear chronologically at the top of Today's ledger regardless of time of day.
 
+## Phase 2: Bol-Vasooli (Collections, Trust Badges & Reminder Preview)
+
+11. **Draft Replacement on Re-Run (`src/domain/vasooli.ts`)**
+    - Re-generating reminder drafts deletes stale un-sent `DRAFT` rows while keeping `SENT_MARKED` and `SKIPPED` rows permanently, preventing duplicate preview cards while preserving weekly cap and Level 1/Level 2 tone history.
+
+

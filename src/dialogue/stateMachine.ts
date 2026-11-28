@@ -28,6 +28,15 @@ import {
   getCustomerBalancePaise,
 } from '@/domain/ledger';
 import {
+  commitWriteOff,
+  computeVasooliMetrics,
+  generateReminderDrafts,
+  getEligibleReminderCustomers,
+  setCustomerCreditLimit,
+  setCustomerPromiseToPay,
+  setCustomerReminderOptOut,
+} from '@/domain/vasooli';
+import {
   commitAddCredit,
   commitHelperEvent,
   commitPersonalWithdrawal,
@@ -614,6 +623,37 @@ async function prepareIntentForDialogue(
   }
 
   if (intent.type === 'QUERY_PENDING') {
+    if (intent.slots.vasooliSummary) {
+      const metrics = computeVasooliMetrics(
+        customers,
+        entries,
+        nowDate,
+        settings.overdueAfterDays
+      );
+      const topNames = metrics.topOverdue
+        .slice(0, 3)
+        .map((d) => `${d.customer.name} ₹${Math.round(d.balancePaise / 100)}`)
+        .join(', ');
+      const reply = t(lang, 'replies.vasooli_summary_reply', {
+        total: Math.round(metrics.totalReceivablePaise / 100),
+        overdue: Math.round(metrics.overduePaise / 100),
+        top: topNames || '-',
+      });
+      return {
+        snapshot: {
+          ...prev,
+          state: 'SPEAKING',
+          pending: null,
+          lastSpokenText: reply,
+          lastParseResult: parsed,
+          consecutiveErrors: 0,
+        },
+        speakText: reply,
+        didSave: false,
+        navigateTo: '/vasooli',
+      };
+    }
+
     const debtors = getPendingDebtors(
       customers,
       entries,
@@ -686,6 +726,88 @@ async function prepareIntentForDialogue(
     }
   }
 
+  if (intent.type === 'EXPORT_REPORT' && intent.slots.type === 'statement') {
+    const rawCustomer = String(intent.slots.customer ?? '').trim();
+    const res = resolveCustomer(rawCustomer, customers);
+    if (res.status === 'matched') {
+      const reply = t(lang, 'common.whatsapp_preview');
+      return {
+        snapshot: {
+          ...prev,
+          state: 'SPEAKING',
+          pending: null,
+          lastSpokenText: reply,
+          lastParseResult: parsed,
+        },
+        speakText: reply,
+        didSave: false,
+        navigateTo: `/customers/${res.entity.id}?statement=1`,
+      };
+    }
+  }
+
+  if (intent.type === 'SEND_REMINDERS') {
+    let specificCustomer: Customer | undefined;
+    if (typeof intent.slots.customer === 'string' && intent.slots.customer.trim()) {
+      const cRes = resolveCustomer(intent.slots.customer, customers);
+      if (cRes.status === 'matched') specificCustomer = cRes.entity;
+    }
+    const minDays =
+      typeof intent.slots.minDays === 'number' ? intent.slots.minDays : undefined;
+    const reminders = await db.reminders.toArray();
+    const eligible = getEligibleReminderCustomers({
+      customers,
+      entries,
+      reminders,
+      nowDate,
+      overdueAfterDays: settings.overdueAfterDays,
+      maxRemindersPerWeek: settings.maxRemindersPerWeek,
+      minDays,
+      specificCustomerId: specificCustomer?.id,
+    });
+
+    if (eligible.length === 0) {
+      const reply = t(lang, 'replies.no_pending_reply');
+      return {
+        snapshot: {
+          ...prev,
+          state: 'SPEAKING',
+          pending: null,
+          lastSpokenText: reply,
+          lastParseResult: parsed,
+        },
+        speakText: reply,
+        didSave: false,
+        navigateTo: '/vasooli',
+      };
+    }
+
+    const readBack = t(lang, 'replies.reminders_confirm', { count: eligible.length });
+    return {
+      snapshot: {
+        ...prev,
+        state: 'AWAITING_CONFIRM',
+        pending: {
+          intent: {
+            ...intent,
+            slots: { ...intent.slots, eligibleCount: eligible.length, resolvedCustomerId: specificCustomer?.id },
+          },
+          parsed,
+          confirmKind: 'standard',
+          readBackText: readBack,
+          entityName: specificCustomer?.name,
+          resolvedCustomer: specificCustomer,
+          source,
+        },
+        lastSpokenText: readBack,
+        lastParseResult: parsed,
+        consecutiveErrors: 0,
+      },
+      speakText: readBack,
+      didSave: false,
+    };
+  }
+
   // --- WRITE INTENTS (slot checks, entity resolution, risk rules, confirm) ---
   let resolvedCustomer: Customer | undefined;
   let resolvedHelper: Helper | undefined;
@@ -694,7 +816,11 @@ async function prepareIntentForDialogue(
   if (
     intent.type === 'ADD_CREDIT' ||
     intent.type === 'RECORD_PAYMENT' ||
-    intent.type === 'SET_CUSTOMER_INFO'
+    intent.type === 'SET_CUSTOMER_INFO' ||
+    intent.type === 'PROMISE_TO_PAY' ||
+    intent.type === 'WRITE_OFF' ||
+    intent.type === 'SET_CREDIT_LIMIT' ||
+    intent.type === 'OPT_OUT_REMINDERS'
   ) {
     const rawCustomer = String(intent.slots.customer ?? '').trim();
     if (!rawCustomer) {
@@ -816,6 +942,8 @@ async function prepareIntentForDialogue(
     'RECORD_SALE',
     'RECORD_EXPENSE',
     'PERSONAL_WITHDRAWAL',
+    'WRITE_OFF',
+    'SET_CREDIT_LIMIT',
   ].includes(intent.type);
 
   if (
@@ -1034,6 +1162,29 @@ async function prepareIntentForDialogue(
           });
         }
         break;
+      case 'PROMISE_TO_PAY':
+        readBackText = t(lang, 'replies.confirm_promise', {
+          name: resolvedCustomer?.name ?? '',
+          date: String(intent.slots.date ?? ''),
+        });
+        break;
+      case 'WRITE_OFF':
+        readBackText = t(lang, 'replies.confirm_write_off', {
+          name: resolvedCustomer?.name ?? '',
+          amount: rupees,
+        });
+        break;
+      case 'SET_CREDIT_LIMIT':
+        readBackText = t(lang, 'replies.confirm_credit_limit', {
+          name: resolvedCustomer?.name ?? '',
+          amount: rupees,
+        });
+        break;
+      case 'OPT_OUT_REMINDERS':
+        readBackText = t(lang, 'replies.confirm_opt_out', {
+          name: resolvedCustomer?.name ?? '',
+        });
+        break;
       default:
         readBackText = t(lang, 'replies.confirm_credit', {
           name: resolvedCustomer?.name ?? '',
@@ -1111,6 +1262,7 @@ export async function confirmPendingAction(
   speakText: string;
   didSave: boolean;
   savedGroupId?: string;
+  navigateTo?: string;
   recentSave?: RecentSaveTracker | null;
 }> {
   const pending = prev.pending;
@@ -1298,6 +1450,78 @@ export async function confirmPendingAction(
           voiceLogId: logId,
           nowIso,
         });
+      }
+      break;
+
+    case 'SEND_REMINDERS': {
+      const minDays =
+        typeof pending.intent.slots.minDays === 'number'
+          ? pending.intent.slots.minDays
+          : undefined;
+      const custId =
+        typeof pending.intent.slots.resolvedCustomerId === 'string'
+          ? pending.intent.slots.resolvedCustomerId
+          : undefined;
+      await generateReminderDrafts(db, {
+        minDays,
+        specificCustomerId: custId,
+        nowDate,
+      });
+      const previewReply = t(lang, 'common.whatsapp_preview');
+      return {
+        snapshot: {
+          ...prev,
+          state: 'IDLE',
+          pending: null,
+          lastSpokenText: previewReply,
+          consecutiveErrors: 0,
+        },
+        speakText: previewReply,
+        didSave: false,
+        navigateTo: '/vasooli',
+      };
+    }
+
+    case 'PROMISE_TO_PAY':
+      if (pending.resolvedCustomer && typeof pending.intent.slots.date === 'string') {
+        await setCustomerPromiseToPay(
+          db,
+          pending.resolvedCustomer.id,
+          pending.intent.slots.date,
+          effectiveAmount > 0 ? effectiveAmount : undefined
+        );
+      }
+      break;
+
+    case 'WRITE_OFF':
+      if (pending.resolvedCustomer && effectiveAmount > 0) {
+        const wGroupId = await commitWriteOff(db, {
+          customerId: pending.resolvedCustomer.id,
+          amountPaise: effectiveAmount,
+          note: pending.parsed.transcript,
+          enteredBy,
+          voiceLogId: logId,
+          nowIso,
+        });
+        result = {
+          groupId: wGroupId,
+          entries: [],
+          stockMovements: [],
+          replyKey: 'replies.saved',
+          replyParams: {},
+        };
+      }
+      break;
+
+    case 'SET_CREDIT_LIMIT':
+      if (pending.resolvedCustomer && effectiveAmount > 0) {
+        await setCustomerCreditLimit(db, pending.resolvedCustomer.id, effectiveAmount);
+      }
+      break;
+
+    case 'OPT_OUT_REMINDERS':
+      if (pending.resolvedCustomer) {
+        await setCustomerReminderOptOut(db, pending.resolvedCustomer.id, true);
       }
       break;
   }

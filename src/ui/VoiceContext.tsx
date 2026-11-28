@@ -245,6 +245,9 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
         }
       }
       scheduleAwaitTimeout(res.snapshot.state);
+      if (res.navigateTo) {
+        router.push(res.navigateTo);
+      }
       if (res.speakText) {
         await speakText(res.speakText, meta.lang);
       }
@@ -253,6 +256,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       clearAwaitTimer,
       db,
       getActiveShopMeta,
+      router,
       scheduleAwaitTimeout,
       scheduleUndoWindowTimeout,
       speakText,
