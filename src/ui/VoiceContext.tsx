@@ -1,0 +1,458 @@
+'use client';
+
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import { useRouter } from 'next/navigation';
+import { ulid } from 'ulid';
+import { getDb } from '@/db/schema';
+import type { Lang, VoiceLog } from '@/db/types';
+import {
+  confirmPendingAction,
+  createInitialDialogueSnapshot,
+  processTranscriptTurn,
+  selectDisambiguationOption,
+  type DialogueSnapshot,
+  type DisambiguateOption,
+  type RecentSaveTracker,
+} from '@/dialogue/stateMachine';
+import { reverseLedgerGroup } from '@/db/outbox';
+import { WebSpeechSttProvider } from '@/voice/webSpeechStt';
+import { WebSpeechTtsProvider, playSuccessChime } from '@/voice/webSpeechTts';
+import { t } from '@/i18n';
+
+interface VoiceContextValue {
+  snapshot: DialogueSnapshot;
+  liveTranscript: string;
+  isListening: boolean;
+  isOffline: boolean;
+  debugOpen: boolean;
+  setDebugOpen: (open: boolean) => void;
+  startListening: (keepListening?: boolean) => Promise<void>;
+  stopListening: () => void;
+  submitTranscript: (transcript: string, source?: VoiceLog['source']) => Promise<void>;
+  confirmCurrent: (overrideAmountPaise?: number) => Promise<void>;
+  cancelCurrent: () => Promise<void>;
+  pickDisambiguation: (opt: DisambiguateOption) => Promise<void>;
+  triggerUndo: () => Promise<void>;
+  dismissQueryResult: () => void;
+  openQuickEntry: () => void;
+  closeQuickEntry: () => void;
+  speakText: (text: string, overrideLang?: Lang) => Promise<void>;
+}
+
+const VoiceContext = createContext<VoiceContextValue | null>(null);
+
+export function useVoice(): VoiceContextValue {
+  const ctx = useContext(VoiceContext);
+  if (!ctx) {
+    throw new Error('useVoice must be used inside VoiceProvider');
+  }
+  return ctx;
+}
+
+export function VoiceProvider({ children }: { children: React.ReactNode }) {
+  const db = getDb();
+  const router = useRouter();
+  const [snapshot, setSnapshot] = useState<DialogueSnapshot>(
+    createInitialDialogueSnapshot
+  );
+  const snapshotRef = useRef<DialogueSnapshot>(snapshot);
+  snapshotRef.current = snapshot;
+
+  const [liveTranscript, setLiveTranscript] = useState('');
+  const [isListening, setIsListening] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
+  const [debugOpen, setDebugOpen] = useState(false);
+
+  const sttRef = useRef<WebSpeechSttProvider | null>(null);
+  const ttsRef = useRef<WebSpeechTtsProvider | null>(null);
+  const recentSaveRef = useRef<RecentSaveTracker | null>(null);
+  const awaitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const undoTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    sttRef.current = new WebSpeechSttProvider();
+    ttsRef.current = new WebSpeechTtsProvider();
+
+    const updateOnline = () => setIsOffline(!navigator.onLine);
+    updateOnline();
+    window.addEventListener('online', updateOnline);
+    window.addEventListener('offline', updateOnline);
+    return () => {
+      window.removeEventListener('online', updateOnline);
+      window.removeEventListener('offline', updateOnline);
+      if (awaitTimeoutRef.current) clearTimeout(awaitTimeoutRef.current);
+      if (undoTimeoutRef.current) clearTimeout(undoTimeoutRef.current);
+    };
+  }, []);
+
+  const clearAwaitTimer = useCallback(() => {
+    if (awaitTimeoutRef.current) {
+      clearTimeout(awaitTimeoutRef.current);
+      awaitTimeoutRef.current = null;
+    }
+  }, []);
+
+  const clearUndoTimer = useCallback(() => {
+    if (undoTimeoutRef.current) {
+      clearTimeout(undoTimeoutRef.current);
+      undoTimeoutRef.current = null;
+    }
+  }, []);
+
+  const getActiveShopMeta = useCallback(async () => {
+    const shops = await db.shops.toArray();
+    const shop = shops[0];
+    const activeProfileMeta = await db.appMeta.get('activeProfileId');
+    const profiles = await db.profiles.toArray();
+    const enteredBy =
+      typeof activeProfileMeta?.value === 'string'
+        ? activeProfileMeta.value
+        : profiles[0]?.id ?? 'owner';
+    return {
+      lang: (shop?.language ?? 'hi') as Lang,
+      rate: shop?.settings.voiceRate ?? 0.9,
+      enteredBy,
+    };
+  }, [db]);
+
+  const speakText = useCallback(
+    async (text: string, overrideLang?: Lang) => {
+      if (!text.trim() || !ttsRef.current) return;
+      const meta = await getActiveShopMeta();
+      await ttsRef.current.speak(text, {
+        lang: overrideLang ?? meta.lang,
+        rate: meta.rate,
+      });
+    },
+    [getActiveShopMeta]
+  );
+
+  // 8-second silence auto-cancel on AWAITING_* states (Section 6.2)
+  const scheduleAwaitTimeout = useCallback(
+    (nextState: DialogueSnapshot['state']) => {
+      clearAwaitTimer();
+      if (
+        nextState === 'AWAITING_CONFIRM' ||
+        nextState === 'AWAITING_DISAMBIGUATION' ||
+        nextState === 'AWAITING_SLOT'
+      ) {
+        awaitTimeoutRef.current = setTimeout(async () => {
+          const cur = snapshotRef.current;
+          if (
+            cur.state === 'AWAITING_CONFIRM' ||
+            cur.state === 'AWAITING_DISAMBIGUATION' ||
+            cur.state === 'AWAITING_SLOT'
+          ) {
+            const meta = await getActiveShopMeta();
+            const cancelText = t(meta.lang, 'replies.timeout_cancel');
+            setSnapshot((prev) => ({
+              ...prev,
+              state: 'IDLE',
+              pending: null,
+              lastSpokenText: cancelText,
+            }));
+            await speakText(cancelText, meta.lang);
+          }
+        }, 8000);
+      }
+    },
+    [clearAwaitTimer, getActiveShopMeta, speakText]
+  );
+
+  // 10-second Undo window timer
+  const scheduleUndoWindowTimeout = useCallback(() => {
+    clearUndoTimer();
+    undoTimeoutRef.current = setTimeout(() => {
+      setSnapshot((prev) =>
+        prev.state === 'UNDO_WINDOW' ? { ...prev, state: 'IDLE' } : prev
+      );
+    }, 10000);
+  }, [clearUndoTimer]);
+
+  const submitTranscript = useCallback(
+    async (transcript: string, source: VoiceLog['source'] = 'debug_input') => {
+      const cleaned = transcript.trim();
+      if (!cleaned) return;
+
+      clearAwaitTimer();
+      const meta = await getActiveShopMeta();
+
+      setSnapshot((prev) => ({ ...prev, state: 'PROCESSING' }));
+
+      const res = await processTranscriptTurn(db, snapshotRef.current, cleaned, {
+        source,
+        enteredBy: meta.enteredBy,
+        recentSave: recentSaveRef.current,
+      });
+
+      if (res.recentSave) {
+        recentSaveRef.current = res.recentSave;
+      }
+
+      setSnapshot(res.snapshot);
+      if (res.didSave) {
+        playSuccessChime();
+        if (res.snapshot.state === 'UNDO_WINDOW') {
+          scheduleUndoWindowTimeout();
+        }
+      }
+
+      scheduleAwaitTimeout(res.snapshot.state);
+
+      if (res.navigateTo) {
+        router.push(res.navigateTo);
+      }
+
+      if (res.speakText) {
+        await speakText(res.speakText);
+      }
+    },
+    [
+      clearAwaitTimer,
+      db,
+      getActiveShopMeta,
+      router,
+      scheduleAwaitTimeout,
+      scheduleUndoWindowTimeout,
+      speakText,
+    ]
+  );
+
+  const confirmCurrent = useCallback(
+    async (overrideAmountPaise?: number) => {
+      clearAwaitTimer();
+      const meta = await getActiveShopMeta();
+      const res = await confirmPendingAction(db, snapshotRef.current, {
+        enteredBy: meta.enteredBy,
+        lang: meta.lang,
+        overrideAmountPaise,
+      });
+      if (res.recentSave) {
+        recentSaveRef.current = res.recentSave;
+      }
+      setSnapshot(res.snapshot);
+      if (res.didSave) {
+        playSuccessChime();
+        if (res.snapshot.state === 'UNDO_WINDOW') {
+          scheduleUndoWindowTimeout();
+        }
+      }
+      scheduleAwaitTimeout(res.snapshot.state);
+      if (res.speakText) {
+        await speakText(res.speakText, meta.lang);
+      }
+    },
+    [
+      clearAwaitTimer,
+      db,
+      getActiveShopMeta,
+      scheduleAwaitTimeout,
+      scheduleUndoWindowTimeout,
+      speakText,
+    ]
+  );
+
+  const cancelCurrent = useCallback(async () => {
+    clearAwaitTimer();
+    const meta = await getActiveShopMeta();
+    const reply = t(meta.lang, 'replies.cancelled');
+    setSnapshot((prev) => ({
+      ...prev,
+      state: 'IDLE',
+      pending: null,
+      lastSpokenText: reply,
+    }));
+    await speakText(reply, meta.lang);
+  }, [clearAwaitTimer, getActiveShopMeta, speakText]);
+
+  const pickDisambiguation = useCallback(
+    async (opt: DisambiguateOption) => {
+      clearAwaitTimer();
+      const meta = await getActiveShopMeta();
+      const res = await selectDisambiguationOption(db, snapshotRef.current, opt, {
+        enteredBy: meta.enteredBy,
+      });
+      setSnapshot(res.snapshot);
+      scheduleAwaitTimeout(res.snapshot.state);
+      if (res.speakText) {
+        await speakText(res.speakText, meta.lang);
+      }
+    },
+    [clearAwaitTimer, db, getActiveShopMeta, scheduleAwaitTimeout, speakText]
+  );
+
+  const triggerUndo = useCallback(async () => {
+    clearUndoTimer();
+    const groupId = snapshotRef.current.lastSavedGroupId;
+    if (!groupId) return;
+    const meta = await getActiveShopMeta();
+    await reverseLedgerGroup(db, groupId, meta.enteredBy, 'Undo button');
+    const reply = t(meta.lang, 'replies.undo_done');
+    setSnapshot((prev) => ({
+      ...prev,
+      state: 'IDLE',
+      lastSavedGroupId: null,
+      lastSavedSummary: null,
+      lastSpokenText: reply,
+    }));
+    await speakText(reply, meta.lang);
+  }, [clearUndoTimer, db, getActiveShopMeta, speakText]);
+
+  const recordOfflineAudio = useCallback(
+    async (lang: Lang) => {
+      if (
+        typeof navigator === 'undefined' ||
+        !navigator.mediaDevices?.getUserMedia ||
+        typeof MediaRecorder === 'undefined'
+      ) {
+        setSnapshot((prev) => ({ ...prev, showQuickEntry: true }));
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const recorder = new MediaRecorder(stream);
+        const chunks: BlobPart[] = [];
+        recorder.ondataavailable = (e) => {
+          if (e.data.size > 0) chunks.push(e.data);
+        };
+        recorder.onstop = async () => {
+          stream.getTracks().forEach((tr) => tr.stop());
+          const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+          await db.pendingVoices.put({
+            id: ulid(),
+            blob,
+            lang,
+            createdAt: new Date().toISOString(),
+            status: 'queued',
+          });
+          setIsListening(false);
+          const msg = t(lang, 'replies.offline_saved');
+          setSnapshot((prev) => ({
+            ...prev,
+            state: 'IDLE',
+            lastSpokenText: msg,
+          }));
+          await speakText(msg, lang);
+        };
+        setIsListening(true);
+        recorder.start();
+        setTimeout(() => {
+          if (recorder.state === 'recording') recorder.stop();
+        }, 5000);
+      } catch {
+        setIsListening(false);
+        setSnapshot((prev) => ({ ...prev, showQuickEntry: true }));
+      }
+    },
+    [db, speakText]
+  );
+
+  const startListening = useCallback(
+    async (keepListening = false) => {
+      // Barge-in: immediately stop speaking if owner taps mic
+      ttsRef.current?.stop();
+      clearAwaitTimer();
+
+      const meta = await getActiveShopMeta();
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        await recordOfflineAudio(meta.lang);
+        return;
+      }
+
+      if (!sttRef.current?.isSupported()) {
+        // Browser lacks Web Speech API -> open debug / quick input seamlessly
+        setDebugOpen(true);
+        return;
+      }
+
+      setLiveTranscript('');
+      setIsListening(true);
+      setSnapshot((prev) => ({ ...prev, state: 'LISTENING' }));
+
+      try {
+        const result = await sttRef.current.start({
+          lang: meta.lang,
+          keepListening,
+          onInterim: (txt) => setLiveTranscript(txt),
+        });
+        setIsListening(false);
+        if (result.transcript.trim()) {
+          await submitTranscript(result.transcript, 'mic');
+        } else {
+          const msg = t(meta.lang, 'replies.unclear');
+          setSnapshot((prev) => {
+            const nextErr = prev.consecutiveErrors + 1;
+            return {
+              ...prev,
+              state: 'ERROR',
+              lastSpokenText: msg,
+              consecutiveErrors: nextErr,
+              showQuickEntry: nextErr >= 2 ? true : prev.showQuickEntry,
+            };
+          });
+          await speakText(msg, meta.lang);
+        }
+      } catch {
+        setIsListening(false);
+        const msg = t(meta.lang, 'replies.unclear');
+        setSnapshot((prev) => {
+          const nextErr = prev.consecutiveErrors + 1;
+          return {
+            ...prev,
+            state: 'ERROR',
+            lastSpokenText: msg,
+            consecutiveErrors: nextErr,
+            showQuickEntry: nextErr >= 2 ? true : prev.showQuickEntry,
+          };
+        });
+      }
+    },
+    [clearAwaitTimer, getActiveShopMeta, recordOfflineAudio, speakText, submitTranscript]
+  );
+
+  const stopListening = useCallback(() => {
+    sttRef.current?.stop();
+    setIsListening(false);
+  }, []);
+
+  return (
+    <VoiceContext.Provider
+      value={{
+        snapshot,
+        liveTranscript,
+        isListening,
+        isOffline,
+        debugOpen,
+        setDebugOpen,
+        startListening,
+        stopListening,
+        submitTranscript,
+        confirmCurrent,
+        cancelCurrent,
+        pickDisambiguation,
+        triggerUndo,
+        dismissQueryResult: () =>
+          setSnapshot((prev) => ({
+            ...prev,
+            state: 'IDLE',
+            lastQueryResult: null,
+          })),
+        openQuickEntry: () =>
+          setSnapshot((prev) => ({ ...prev, showQuickEntry: true })),
+        closeQuickEntry: () =>
+          setSnapshot((prev) => ({ ...prev, showQuickEntry: false })),
+        speakText,
+      }}
+    >
+      {children}
+    </VoiceContext.Provider>
+  );
+}

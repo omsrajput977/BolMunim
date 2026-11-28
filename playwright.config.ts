@@ -12,6 +12,7 @@ export default defineConfig({
     trace: 'on-first-retry',
     ...devices['Pixel 5'],
     viewport: { width: 360, height: 780 },
+    channel: 'chrome',
   },
   webServer: {
     command: 'npm run dev -- --port 3000 --hostname 127.0.0.1',

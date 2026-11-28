@@ -978,11 +978,22 @@ export function generateSeedDataset(referenceDate = new Date()): SeedDataset {
     }
 
     for (let j = 0; j < count; j++) {
-      const hour =
-        daysAgo === 0
-          ? 8 + (j % 4)
-          : peakHoursPool[Math.floor(rng() * peakHoursPool.length)];
-      const minute = Math.floor(rng() * 60);
+      let entryIso: string;
+      if (daysAgo === 0) {
+        // Keep today's seeded sales strictly in the past relative to referenceDate, on the same IST day
+        const istOffsetMs = 5.5 * HOUR_MS;
+        const refIst = new Date(referenceDate.getTime() + istOffsetMs);
+        const startOfIstDayMs =
+          Date.UTC(refIst.getUTCFullYear(), refIst.getUTCMonth(), refIst.getUTCDate(), 0, 1, 0, 0) -
+          istOffsetMs;
+        const spanMs = Math.max(60000, referenceDate.getTime() - startOfIstDayMs - 60000);
+        const offsetMs = Math.floor((spanMs * (j + 1)) / (count + 1));
+        entryIso = new Date(startOfIstDayMs + offsetMs).toISOString();
+      } else {
+        const hour = peakHoursPool[Math.floor(rng() * peakHoursPool.length)];
+        const minute = Math.floor(rng() * 60);
+        entryIso = istDateAtHour(referenceDate, daysAgo, hour, minute);
+      }
       const isUpi = rng() > 0.6;
       const useMissingCost = rng() < 0.14; // ~14% without cost => ~86% known cost
       const pool = useMissingCost ? missingCostItems : knownCostItems;
@@ -1010,7 +1021,7 @@ export function generateSeedDataset(referenceDate = new Date()): SeedDataset {
         mode: isUpi ? 'upi' : 'cash',
         upiVerified: isUpi ? (daysAgo === 0 && j === count - 1 ? false : true) : undefined,
         lines,
-        at: istDateAtHour(referenceDate, daysAgo, hour, minute),
+        at: entryIso,
       });
     }
   }

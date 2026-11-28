@@ -14,6 +14,10 @@ export const metadata: Metadata = {
   title: 'BolMunim — बोलमुनीम',
   description: 'Bolo, aur dukaan ka poora hisaab ho jaye.',
   manifest: '/manifest.webmanifest',
+  icons: {
+    icon: '/icon.svg',
+    shortcut: '/icon.svg',
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',

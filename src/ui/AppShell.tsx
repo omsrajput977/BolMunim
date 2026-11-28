@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -9,6 +9,8 @@ import type { Lang, Shop } from '@/db/types';
 import { seedDatabase } from '@/data/seed';
 import { SUPPORTED_LANGS, t } from '@/i18n';
 import { ulid } from 'ulid';
+import { VoiceProvider, useVoice } from './VoiceContext';
+import { VoiceOverlays } from './VoiceOverlays';
 import {
   BagOrderIcon,
   BellRupeeIcon,
@@ -21,8 +23,24 @@ import {
 } from './Icons';
 
 export function AppShell({ children }: { children: React.ReactNode }) {
+  return (
+    <VoiceProvider>
+      <ShellInner>{children}</ShellInner>
+    </VoiceProvider>
+  );
+}
+
+function ShellInner({ children }: { children: React.ReactNode }) {
   const db = getDb();
   const pathname = usePathname();
+  const {
+    isListening,
+    isOffline,
+    startListening,
+    stopListening,
+    setDebugOpen,
+  } = useVoice();
+
   const shops = useLiveQuery(() => db.shops.toArray(), [], undefined);
   const profiles = useLiveQuery(() => db.profiles.toArray(), [], []);
   const outboxCount = useLiveQuery(() => db.syncOutbox.count(), [], 0);
@@ -40,6 +58,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [ownerName, setOwnerName] = useState('Suresh');
   const [withDemo, setWithDemo] = useState(true);
   const [seeding, setSeeding] = useState(false);
+
+  const shopPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const micPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const micLongPressed = useRef(false);
 
   useEffect(() => {
     if (shop?.language) {
@@ -101,7 +123,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   };
 
-  // Loading state while Dexie resolves
   if (shops === undefined) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-paper text-ink p-6">
@@ -110,7 +131,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     );
   }
 
-  // Onboarding screen if no shop exists yet
   if (!shop) {
     return (
       <main className="min-h-screen bg-paper text-ink max-w-md mx-auto flex flex-col">
@@ -131,6 +151,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <button
                   key={item.code}
                   type="button"
+                  data-testid={`onboarding-lang-${item.code}`}
                   onClick={() => setOnboardingLang(item.code)}
                   className={`min-h-[56px] px-3 rounded-bahi border-2 text-left font-bold transition-colors ${
                     onboardingLang === item.code
@@ -172,6 +193,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <label className="flex items-start gap-3 p-3.5 rounded-bahi border border-rule bg-white cursor-pointer">
             <input
               type="checkbox"
+              data-testid="onboarding-demo-checkbox"
               checked={withDemo}
               onChange={(e) => setWithDemo(e.target.checked)}
               className="mt-1 w-6 h-6 accent-bahi-red shrink-0"
@@ -188,10 +210,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           <button
             type="submit"
+            data-testid="onboarding-start-btn"
             disabled={seeding}
             className="w-full min-h-[64px] rounded-bahi bg-ink text-paper text-xl font-bold disabled:opacity-60"
           >
-            {seeding ? t(onboardingLang, 'common.loading') : t(onboardingLang, 'onboarding.start_button')}
+            {seeding
+              ? t(onboardingLang, 'common.loading')
+              : t(onboardingLang, 'onboarding.start_button')}
           </button>
         </form>
       </main>
@@ -221,25 +246,42 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen bg-paper text-ink max-w-md mx-auto flex flex-col pb-36">
-      {/* Lal Bahi red cloth cover header band */}
-      <header className="bg-bahi-red text-paper px-4 py-3 sticky top-0 z-20">
+      <header className="bg-bahi-red text-paper px-4 py-3 sticky top-0 z-20 no-print">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <h1 className="text-[22px] font-bold truncate leading-tight">
-              {shop.name}
-            </h1>
+            <button
+              type="button"
+              data-testid="shop-name-header"
+              title="Long-press for debug transcript input"
+              onPointerDown={() => {
+                shopPressTimer.current = setTimeout(() => {
+                  setDebugOpen(true);
+                }, 500);
+              }}
+              onPointerUp={() => {
+                if (shopPressTimer.current) clearTimeout(shopPressTimer.current);
+              }}
+              onPointerLeave={() => {
+                if (shopPressTimer.current) clearTimeout(shopPressTimer.current);
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setDebugOpen(true);
+              }}
+              className="text-left block w-full"
+            >
+              <h1 className="text-[22px] font-bold truncate leading-tight">
+                {shop.name}
+              </h1>
+            </button>
             <div className="flex items-center gap-2 text-sm mt-0.5">
               <span
+                data-testid="sync-status"
                 className="inline-flex items-center gap-1"
-                title={
-                  outboxCount > 0
-                    ? t(lang, 'sync.pending', { count: outboxCount })
-                    : t(lang, 'sync.synced')
-                }
               >
                 <span
                   className={`w-2.5 h-2.5 rounded-full ${
-                    outboxCount > 0 ? 'bg-marigold' : 'bg-emerald-300'
+                    isOffline || outboxCount > 0 ? 'bg-marigold' : 'bg-emerald-300'
                   }`}
                 />
                 <span>
@@ -255,6 +297,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             {activeProfile && (
               <button
                 type="button"
+                data-testid="profile-switch-btn"
                 onClick={handleToggleProfile}
                 className="min-h-[40px] px-2.5 rounded-bahi bg-white/15 text-paper text-sm font-bold"
                 aria-label="Switch active speaker profile"
@@ -289,24 +332,49 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <main className="flex-1">{children}</main>
 
+      <VoiceOverlays lang={lang} />
+
       {/* Persistent 96px ink mic circle above bottom bar */}
-      <div className="fixed bottom-[72px] left-1/2 -translate-x-1/2 z-30 pointer-events-none">
-        <Link
-          href="/help"
+      <div className="fixed bottom-[72px] left-1/2 -translate-x-1/2 z-30 pointer-events-none no-print">
+        <button
+          type="button"
+          data-testid="mic-button"
           aria-label={t(lang, 'mic.tap_to_speak')}
-          className="pointer-events-auto w-24 h-24 rounded-full bg-ink text-paper flex flex-col items-center justify-center border-4 border-paper ring-2 ring-marigold"
+          onPointerDown={() => {
+            micLongPressed.current = false;
+            micPressTimer.current = setTimeout(() => {
+              micLongPressed.current = true;
+              startListening(true);
+            }, 500);
+          }}
+          onPointerUp={() => {
+            if (micPressTimer.current) clearTimeout(micPressTimer.current);
+          }}
+          onClick={() => {
+            if (micLongPressed.current) return;
+            if (isListening) {
+              stopListening();
+            } else {
+              startListening(false);
+            }
+          }}
+          className={`pointer-events-auto w-24 h-24 rounded-full bg-ink text-paper flex flex-col items-center justify-center border-4 border-paper transition-transform active:scale-95 ${
+            isListening
+              ? 'ring-4 ring-marigold'
+              : 'ring-2 ring-marigold/80'
+          }`}
         >
           <MicIcon className="w-8 h-8" />
           <span className="text-xs font-bold mt-0.5">
-            {t(lang, 'replies.listening')}
+            {isListening ? t(lang, 'replies.listening') : t(lang, 'tabs.khata')}
           </span>
-        </Link>
+        </button>
       </div>
 
       {/* Persistent 5-tab bottom bar */}
       <nav
         aria-label="Primary modules"
-        className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-paper border-t-2 border-rule z-20"
+        className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-paper border-t-2 border-rule z-20 no-print"
       >
         <ul className="grid grid-cols-5">
           {navItems.map((item) => {

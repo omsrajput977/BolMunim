@@ -1,0 +1,1415 @@
+import { ulid } from 'ulid';
+import type { BolMunimDB } from '@/db/schema';
+import { putWithOutbox, reverseLedgerGroup } from '@/db/outbox';
+import type {
+  Customer,
+  ExpenseCategory,
+  Helper,
+  Intent,
+  Item,
+  Lang,
+  LedgerEntry,
+  ParseResult,
+  Shop,
+  Supplier,
+  Unit,
+  VoiceLog,
+} from '@/db/types';
+import { parseWithRules } from '@/nlu/ruleParser';
+import {
+  resolveCustomer,
+  resolveHelper,
+  resolveItem,
+  resolveSupplier,
+} from '@/nlu/resolver';
+import {
+  computeCustomerFifoAgeing,
+  computeTrustScore,
+  getCustomerBalancePaise,
+} from '@/domain/ledger';
+import {
+  commitAddCredit,
+  commitHelperEvent,
+  commitPersonalWithdrawal,
+  commitRecordExpense,
+  commitRecordPayment,
+  commitRecordSale,
+  getHelperSummary,
+  getPendingDebtors,
+  markUpiVerified,
+  type ResolvedLineInput,
+} from '@/domain/khata';
+import { formatPhoneGrouped } from '@/i18n/format';
+import { numberToWords } from '@/i18n/numberToWords';
+import { SUPPORTED_LANGS, t } from '@/i18n';
+
+export type DialogueStateName =
+  | 'IDLE'
+  | 'LISTENING'
+  | 'PROCESSING'
+  | 'AWAITING_CONFIRM'
+  | 'AWAITING_DISAMBIGUATION'
+  | 'AWAITING_SLOT'
+  | 'SPEAKING'
+  | 'UNDO_WINDOW'
+  | 'ERROR';
+
+export type ConfirmKind =
+  | 'standard'
+  | 'high_amount'
+  | 'credit_warning'
+  | 'duplicate'
+  | 'new_customer'
+  | 'new_item'
+  | 'payment_exceeds'
+  | 'upi_verify';
+
+export interface DisambiguateOption {
+  id: string;
+  label: string;
+  entityType: 'customer' | 'item' | 'supplier' | 'helper';
+}
+
+export interface PendingAction {
+  intent: Intent;
+  parsed: ParseResult;
+  confirmKind: ConfirmKind;
+  readBackText: string;
+  amountPaise?: number;
+  amountWords?: string;
+  entityName?: string;
+  resolvedCustomer?: Customer;
+  resolvedSupplier?: Supplier;
+  resolvedHelper?: Helper;
+  resolvedLines?: ResolvedLineInput[];
+  newEntityName?: string;
+  newEntityType?: 'customer' | 'item';
+  missingSlot?: 'customer' | 'amount' | 'item';
+  disambiguateOptions?: DisambiguateOption[];
+  creditWarningText?: string;
+  upiEntryId?: string;
+  remainingIntents?: Intent[];
+  source: VoiceLog['source'];
+}
+
+export interface DialogueSnapshot {
+  state: DialogueStateName;
+  pending: PendingAction | null;
+  lastSavedGroupId: string | null;
+  lastSavedSummary: string | null;
+  lastSpokenText: string;
+  lastParseResult: ParseResult | null;
+  lastQueryResult: {
+    title: string;
+    body: string;
+    navigateTo?: string;
+    rows?: { id: string; label: string; value: string; badgeTier?: string }[];
+  } | null;
+  consecutiveErrors: number;
+  showQuickEntry: boolean;
+  stampAnimationKey: number;
+}
+
+export function createInitialDialogueSnapshot(): DialogueSnapshot {
+  return {
+    state: 'IDLE',
+    pending: null,
+    lastSavedGroupId: null,
+    lastSavedSummary: null,
+    lastSpokenText: '',
+    lastParseResult: null,
+    lastQueryResult: null,
+    consecutiveErrors: 0,
+    showQuickEntry: false,
+    stampAnimationKey: 0,
+  };
+}
+
+export interface RecentSaveTracker {
+  customerId?: string;
+  amountPaise?: number;
+  type?: string;
+  atMs: number;
+}
+
+function getLangDisplayName(code: Lang): string {
+  return SUPPORTED_LANGS.find((l) => l.code === code)?.nativeName ?? code;
+}
+
+function formatLineSummary(lines: ResolvedLineInput[]): string {
+  return lines.map((l) => `${l.qty} ${l.unit} ${l.item.name}`).join(', ');
+}
+
+/**
+ * Pure-ish orchestrator executing one turn against Dexie and returning updated DialogueSnapshot.
+ * Can be run inside React UI OR directly in Vitest without any browser DOM!
+ */
+export async function processTranscriptTurn(
+  db: BolMunimDB,
+  prev: DialogueSnapshot,
+  transcript: string,
+  options: {
+    source?: VoiceLog['source'];
+    enteredBy?: string;
+    nowDate?: Date;
+    recentSave?: RecentSaveTracker | null;
+    overrideParser?: (transcript: string, lang: Lang) => Promise<ParseResult>;
+  } = {}
+): Promise<{
+  snapshot: DialogueSnapshot;
+  speakText: string;
+  didSave: boolean;
+  savedGroupId?: string;
+  navigateTo?: string;
+  recentSave?: RecentSaveTracker | null;
+}> {
+  const nowDate = options.nowDate ?? new Date();
+  const nowIso = nowDate.toISOString();
+  const source = options.source ?? 'mic';
+
+  const shops = await db.shops.toArray();
+  const shop: Shop | undefined = shops[0];
+  const lang: Lang = shop?.language ?? 'hi';
+  const settings = shop?.settings ?? {
+    fastMode: false,
+    highAmountThresholdPaise: 1000000,
+    overdueAfterDays: 7,
+    reminderQuietHours: { from: '21:00', to: '08:00' },
+    maxRemindersPerWeek: 1,
+    voiceRate: 0.9,
+    targetMarginPct: 15,
+  };
+
+  const profiles = await db.profiles.toArray();
+  const enteredBy = options.enteredBy ?? profiles[0]?.id ?? 'owner';
+
+  const [customers, items, suppliers, helpers, entries] = await Promise.all([
+    db.customers.toArray(),
+    db.items.toArray(),
+    db.suppliers.toArray(),
+    db.helpers.toArray(),
+    db.ledgerEntries.toArray(),
+  ]);
+
+  const parsed = options.overrideParser
+    ? await options.overrideParser(transcript, lang)
+    : parseWithRules(transcript, lang, {
+        customers: customers.map((c) => c.name),
+        items: items.map((i) => i.name),
+        suppliers: suppliers.map((s) => s.name),
+        helpers: helpers.map((h) => h.name),
+        today: nowDate,
+      });
+
+  const primary = parsed.intents[0];
+
+  const logVoice = async (outcome: VoiceLog['outcome']) => {
+    const log: VoiceLog = {
+      id: ulid(),
+      at: nowIso,
+      transcript,
+      lang,
+      parsed,
+      outcome,
+      confidence: parsed.confidence,
+      source,
+    };
+    await putWithOutbox(db, 'voiceLogs', log);
+    return log.id;
+  };
+
+  // Handle UNDO inside UNDO_WINDOW or anytime owner says undo
+  if (primary?.type === 'UNDO') {
+    const amendAmt = primary.slots.amendmentAmountPaise as number | undefined;
+    if (prev.lastSavedGroupId) {
+      await reverseLedgerGroup(db, prev.lastSavedGroupId, enteredBy, 'Voice undo');
+      await logVoice('saved');
+
+      if (typeof amendAmt === 'number' && amendAmt > 0 && prev.pending?.intent) {
+        const amendedIntent: Intent = {
+          ...prev.pending.intent,
+          slots: { ...prev.pending.intent.slots, amountPaise: amendAmt },
+        };
+        return prepareIntentForDialogue(db, prev, amendedIntent, parsed, {
+          shop,
+          lang,
+          settings,
+          customers,
+          items,
+          suppliers,
+          helpers,
+          entries: await db.ledgerEntries.toArray(),
+          enteredBy,
+          nowDate,
+          source,
+          recentSave: options.recentSave,
+        });
+      }
+
+      const reply = t(lang, 'replies.undo_done');
+      return {
+        snapshot: {
+          ...prev,
+          state: 'IDLE',
+          pending: null,
+          lastSavedGroupId: null,
+          lastSpokenText: reply,
+          lastParseResult: parsed,
+          consecutiveErrors: 0,
+        },
+        speakText: reply,
+        didSave: false,
+      };
+    }
+  }
+
+  // Handle awaiting states first (confirm, disambiguate, slot)
+  if (prev.state === 'AWAITING_CONFIRM' && prev.pending) {
+    // Mid-confirmation amendment like "nahi, 300"
+    if (
+      primary?.type === 'CONFIRM_NO' &&
+      typeof primary.slots.amendmentAmountPaise === 'number'
+    ) {
+      const amended: Intent = {
+        ...prev.pending.intent,
+        slots: {
+          ...prev.pending.intent.slots,
+          amountPaise: primary.slots.amendmentAmountPaise,
+        },
+      };
+      return prepareIntentForDialogue(db, prev, amended, parsed, {
+        shop,
+        lang,
+        settings,
+        customers,
+        items,
+        suppliers,
+        helpers,
+        entries,
+        enteredBy,
+        nowDate,
+        source,
+        recentSave: options.recentSave,
+      });
+    }
+
+    if (primary?.type === 'CONFIRM_YES') {
+      return confirmPendingAction(db, prev, {
+        enteredBy,
+        lang,
+        nowDate,
+        source,
+        parsed,
+      });
+    }
+
+    if (primary?.type === 'CONFIRM_NO' || primary?.type === 'CANCEL') {
+      if (prev.pending.confirmKind === 'upi_verify' && prev.pending.upiEntryId) {
+        await markUpiVerified(db, prev.pending.upiEntryId, false);
+      }
+      await logVoice('cancelled');
+      const reply = t(lang, 'replies.cancelled');
+      return {
+        snapshot: {
+          ...prev,
+          state: 'IDLE',
+          pending: null,
+          lastSpokenText: reply,
+          lastParseResult: parsed,
+        },
+        speakText: reply,
+        didSave: false,
+      };
+    }
+  }
+
+  if (prev.state === 'AWAITING_DISAMBIGUATION' && prev.pending?.disambiguateOptions) {
+    const normTranscript = transcript.toLowerCase().trim();
+    const matchedOption = prev.pending.disambiguateOptions.find((opt) =>
+      opt.label.toLowerCase().includes(normTranscript) ||
+      normTranscript.includes(opt.label.toLowerCase().split(' ')[0])
+    );
+    if (matchedOption) {
+      return selectDisambiguationOption(db, prev, matchedOption, {
+        enteredBy,
+        nowDate,
+      });
+    }
+  }
+
+  if (prev.state === 'AWAITING_SLOT' && prev.pending) {
+    const slotFilled = { ...prev.pending.intent };
+    if (prev.pending.missingSlot === 'amount') {
+      const amtMatch = parsed.intents[0]?.slots.amountPaise as number | undefined;
+      const numMatch = transcript.match(/\d+(?:\.\d+)?/);
+      const derivedPaise =
+        amtMatch ?? (numMatch ? Math.round(Number(numMatch[0]) * 100) : undefined);
+      if (derivedPaise && derivedPaise > 0) {
+        slotFilled.slots = { ...slotFilled.slots, amountPaise: derivedPaise };
+        return prepareIntentForDialogue(db, prev, slotFilled, parsed, {
+          shop,
+          lang,
+          settings,
+          customers,
+          items,
+          suppliers,
+          helpers,
+          entries,
+          enteredBy,
+          nowDate,
+          source,
+          recentSave: options.recentSave,
+        });
+      }
+    } else if (prev.pending.missingSlot === 'customer') {
+      const rawCustomer = transcript.trim();
+      if (rawCustomer.length >= 2) {
+        slotFilled.slots = { ...slotFilled.slots, customer: rawCustomer };
+        return prepareIntentForDialogue(db, prev, slotFilled, parsed, {
+          shop,
+          lang,
+          settings,
+          customers,
+          items,
+          suppliers,
+          helpers,
+          entries,
+          enteredBy,
+          nowDate,
+          source,
+          recentSave: options.recentSave,
+        });
+      }
+    }
+  }
+
+  // Cancel anywhere
+  if (primary?.type === 'CANCEL') {
+    await logVoice('cancelled');
+    const reply = t(lang, 'replies.cancelled');
+    return {
+      snapshot: {
+        ...prev,
+        state: 'IDLE',
+        pending: null,
+        lastSpokenText: reply,
+        lastParseResult: parsed,
+      },
+      speakText: reply,
+      didSave: false,
+    };
+  }
+
+  // Switch language by voice
+  if (primary?.type === 'SWITCH_LANGUAGE') {
+    const newLang = (primary.slots.language as Lang) ?? 'hi';
+    if (shop) {
+      await putWithOutbox(db, 'shops', {
+        ...shop,
+        language: newLang,
+        updatedAt: nowIso,
+      });
+    }
+    await logVoice('query');
+    const reply = t(newLang, 'replies.language_switched', {
+      lang: getLangDisplayName(newLang),
+    });
+    return {
+      snapshot: {
+        ...prev,
+        state: 'SPEAKING',
+        pending: null,
+        lastSpokenText: reply,
+        lastParseResult: parsed,
+        consecutiveErrors: 0,
+      },
+      speakText: reply,
+      didSave: false,
+    };
+  }
+
+  // Help / Repeat
+  if (primary?.type === 'REPEAT') {
+    const reply = prev.lastSpokenText || t(lang, 'replies.listening');
+    return {
+      snapshot: { ...prev, state: 'SPEAKING', lastParseResult: parsed },
+      speakText: reply,
+      didSave: false,
+    };
+  }
+  if (primary?.type === 'HELP') {
+    return {
+      snapshot: { ...prev, state: 'IDLE', lastParseResult: parsed },
+      speakText: t(lang, 'tagline'),
+      didSave: false,
+      navigateTo: '/help',
+    };
+  }
+
+  // Low confidence / UNKNOWN -> ERROR (2nd failure triggers Quick Entry!)
+  if (!primary || primary.type === 'UNKNOWN' || parsed.confidence < 0.6) {
+    await logVoice('error');
+    const nextErrors = prev.consecutiveErrors + 1;
+    const reply = t(lang, 'replies.unclear');
+    return {
+      snapshot: {
+        ...prev,
+        state: 'ERROR',
+        pending: null,
+        lastSpokenText: reply,
+        lastParseResult: parsed,
+        consecutiveErrors: nextErrors,
+        showQuickEntry: nextErrors >= 2 ? true : prev.showQuickEntry,
+      },
+      speakText: reply,
+      didSave: false,
+    };
+  }
+
+  return prepareIntentForDialogue(db, prev, primary, parsed, {
+    shop,
+    lang,
+    settings,
+    customers,
+    items,
+    suppliers,
+    helpers,
+    entries,
+    enteredBy,
+    nowDate,
+    source,
+    recentSave: options.recentSave,
+    remainingIntents: parsed.intents.slice(1),
+  });
+}
+
+async function prepareIntentForDialogue(
+  db: BolMunimDB,
+  prev: DialogueSnapshot,
+  intent: Intent,
+  parsed: ParseResult,
+  ctx: {
+    shop?: Shop;
+    lang: Lang;
+    settings: Shop['settings'];
+    customers: Customer[];
+    items: Item[];
+    suppliers: Supplier[];
+    helpers: Helper[];
+    entries: LedgerEntry[];
+    enteredBy: string;
+    nowDate: Date;
+    source: VoiceLog['source'];
+    recentSave?: RecentSaveTracker | null;
+    remainingIntents?: Intent[];
+  }
+): Promise<{
+  snapshot: DialogueSnapshot;
+  speakText: string;
+  didSave: boolean;
+  savedGroupId?: string;
+  navigateTo?: string;
+  recentSave?: RecentSaveTracker | null;
+}> {
+  const { lang, settings, customers, items, helpers, entries, nowDate, source } = ctx;
+  const nowIso = nowDate.toISOString();
+
+  // --- QUERY INTENTS (no confirmation required) ---
+  if (intent.type === 'QUERY_BALANCE') {
+    const rawCustomer = String(intent.slots.customer ?? '').trim();
+    if (!rawCustomer) {
+      const reply = t(lang, 'replies.ask_customer');
+      return {
+        snapshot: {
+          ...prev,
+          state: 'AWAITING_SLOT',
+          pending: {
+            intent,
+            parsed,
+            confirmKind: 'standard',
+            readBackText: reply,
+            missingSlot: 'customer',
+            source,
+          },
+          lastSpokenText: reply,
+          lastParseResult: parsed,
+        },
+        speakText: reply,
+        didSave: false,
+      };
+    }
+
+    const res = resolveCustomer(rawCustomer, customers);
+    if (res.status === 'ambiguous') {
+      const opts = res.candidates.slice(0, 2);
+      const reply = t(lang, 'replies.disambiguate', {
+        a: opts[0].entity.name,
+        b: opts[1].entity.name,
+      });
+      return {
+        snapshot: {
+          ...prev,
+          state: 'AWAITING_DISAMBIGUATION',
+          pending: {
+            intent,
+            parsed,
+            confirmKind: 'standard',
+            readBackText: reply,
+            disambiguateOptions: opts.map((c) => ({
+              id: c.entity.id,
+              label: c.entity.name,
+              entityType: 'customer',
+            })),
+            source,
+          },
+          lastSpokenText: reply,
+          lastParseResult: parsed,
+        },
+        speakText: reply,
+        didSave: false,
+      };
+    }
+
+    if (res.status === 'matched') {
+      const bal = getCustomerBalancePaise(entries, res.entity.id);
+      const rupees = Math.round(bal / 100);
+      const reply =
+        bal > 0
+          ? t(lang, 'replies.balance_query_reply', {
+              name: res.entity.name,
+              balance: rupees,
+            })
+          : t(lang, 'replies.balance_zero_reply', { name: res.entity.name });
+
+      await putWithOutbox(db, 'voiceLogs', {
+        id: ulid(),
+        at: nowIso,
+        transcript: parsed.transcript,
+        lang,
+        parsed,
+        outcome: 'query',
+        confidence: parsed.confidence,
+        source,
+      });
+
+      return {
+        snapshot: {
+          ...prev,
+          state: 'SPEAKING',
+          pending: null,
+          lastSpokenText: reply,
+          lastParseResult: parsed,
+          consecutiveErrors: 0,
+          lastQueryResult: {
+            title: res.entity.name,
+            body: reply,
+            navigateTo: `/customers/${res.entity.id}`,
+          },
+        },
+        speakText: reply,
+        didSave: false,
+        navigateTo: `/customers/${res.entity.id}`,
+      };
+    }
+  }
+
+  if (intent.type === 'QUERY_PENDING') {
+    const debtors = getPendingDebtors(
+      customers,
+      entries,
+      nowIso,
+      settings.overdueAfterDays
+    );
+    const totalPaise = debtors.reduce((acc, d) => acc + d.balancePaise, 0);
+    const topNames = debtors
+      .slice(0, 3)
+      .map((d) => `${d.customer.name} ₹${Math.round(d.balancePaise / 100)}`)
+      .join(', ');
+    const reply =
+      debtors.length > 0
+        ? t(lang, 'replies.pending_list_reply', {
+            count: debtors.length,
+            total: Math.round(totalPaise / 100),
+            top: topNames,
+          })
+        : t(lang, 'replies.no_pending_reply');
+
+    return {
+      snapshot: {
+        ...prev,
+        state: 'SPEAKING',
+        pending: null,
+        lastSpokenText: reply,
+        lastParseResult: parsed,
+        consecutiveErrors: 0,
+        lastQueryResult: {
+          title: t(lang, 'tabs.vasooli'),
+          body: reply,
+          rows: debtors.map((d) => ({
+            id: d.customer.id,
+            label: `${d.customer.name} (${d.oldestUnpaidDays}d)`,
+            value: `₹${Math.round(d.balancePaise / 100)}`,
+            badgeTier: d.trust.tier,
+          })),
+        },
+      },
+      speakText: reply,
+      didSave: false,
+    };
+  }
+
+  // Helper query ("Raju ka hisaab")
+  if (intent.type === 'HELPER_EVENT' && intent.slots.type === 'query') {
+    const helperName = String(intent.slots.helper ?? '');
+    const hRes = resolveHelper(helperName, helpers);
+    if (hRes.status === 'matched') {
+      const summary = await getHelperSummary(db, hRes.entity.id);
+      const reply = t(lang, 'replies.helper_hisaab_reply', {
+        name: hRes.entity.name,
+        advance: Math.round(summary.advancesPaise / 100),
+        absent: summary.absentDays,
+        netSalary: Math.round(summary.netSalaryPaise / 100),
+      });
+      return {
+        snapshot: {
+          ...prev,
+          state: 'SPEAKING',
+          pending: null,
+          lastSpokenText: reply,
+          lastParseResult: parsed,
+          consecutiveErrors: 0,
+          lastQueryResult: { title: hRes.entity.name, body: reply },
+        },
+        speakText: reply,
+        didSave: false,
+      };
+    }
+  }
+
+  // --- WRITE INTENTS (slot checks, entity resolution, risk rules, confirm) ---
+  let resolvedCustomer: Customer | undefined;
+  let resolvedHelper: Helper | undefined;
+  let resolvedLines: ResolvedLineInput[] | undefined;
+
+  if (
+    intent.type === 'ADD_CREDIT' ||
+    intent.type === 'RECORD_PAYMENT' ||
+    intent.type === 'SET_CUSTOMER_INFO'
+  ) {
+    const rawCustomer = String(intent.slots.customer ?? '').trim();
+    if (!rawCustomer) {
+      const reply = t(lang, 'replies.ask_customer');
+      return {
+        snapshot: {
+          ...prev,
+          state: 'AWAITING_SLOT',
+          pending: {
+            intent,
+            parsed,
+            confirmKind: 'standard',
+            readBackText: reply,
+            missingSlot: 'customer',
+            source,
+          },
+          lastSpokenText: reply,
+          lastParseResult: parsed,
+        },
+        speakText: reply,
+        didSave: false,
+      };
+    }
+
+    const res = resolveCustomer(rawCustomer, customers);
+    if (res.status === 'ambiguous') {
+      const opts = res.candidates.slice(0, 3);
+      const reply = t(lang, 'replies.disambiguate', {
+        a: opts[0].entity.name,
+        b: opts[1].entity.name,
+      });
+      return {
+        snapshot: {
+          ...prev,
+          state: 'AWAITING_DISAMBIGUATION',
+          pending: {
+            intent,
+            parsed,
+            confirmKind: 'standard',
+            readBackText: reply,
+            disambiguateOptions: opts.map((c) => ({
+              id: c.entity.id,
+              label: c.entity.name,
+              entityType: 'customer',
+            })),
+            source,
+          },
+          lastSpokenText: reply,
+          lastParseResult: parsed,
+        },
+        speakText: reply,
+        didSave: false,
+      };
+    }
+
+    if (res.status === 'new') {
+      const reply = t(lang, 'replies.new_customer', { name: res.rawName });
+      return {
+        snapshot: {
+          ...prev,
+          state: 'AWAITING_CONFIRM',
+          pending: {
+            intent,
+            parsed,
+            confirmKind: 'new_customer',
+            readBackText: reply,
+            newEntityName: res.rawName,
+            newEntityType: 'customer',
+            entityName: res.rawName,
+            source,
+          },
+          lastSpokenText: reply,
+          lastParseResult: parsed,
+        },
+        speakText: reply,
+        didSave: false,
+      };
+    }
+    resolvedCustomer = res.entity;
+  }
+
+  // Resolve items for SALE or itemized CREDIT
+  const rawItems = (intent.slots.items as { name: string; qty: number; unit: Unit; linePaise?: number }[] | undefined) ?? [];
+  if (rawItems.length > 0) {
+    resolvedLines = [];
+    for (const rawLine of rawItems) {
+      const iRes = resolveItem(rawLine.name, items);
+      if (iRes.status === 'matched') {
+        resolvedLines.push({
+          item: iRes.entity,
+          qty: rawLine.qty,
+          unit: rawLine.unit,
+          linePaise: rawLine.linePaise,
+        });
+      }
+    }
+  }
+
+  // Compute missing amount for sale if item selling price is known
+  let amountPaise = intent.slots.amountPaise as number | undefined;
+  if (
+    intent.type === 'RECORD_SALE' &&
+    (amountPaise === undefined || amountPaise <= 0) &&
+    resolvedLines &&
+    resolvedLines.length > 0
+  ) {
+    const computed = resolvedLines.reduce((acc, l) => {
+      if (!l.item.sellingPaise) return acc;
+      const qtyRatio = l.unit === l.item.unit ? l.qty : l.qty;
+      return acc + Math.round(l.item.sellingPaise * qtyRatio);
+    }, 0);
+    if (computed > 0) amountPaise = computed;
+  }
+
+  // Missing or zero amount check (never guess money!)
+  const needsAmount = [
+    'ADD_CREDIT',
+    'RECORD_PAYMENT',
+    'RECORD_SALE',
+    'RECORD_EXPENSE',
+    'PERSONAL_WITHDRAWAL',
+  ].includes(intent.type);
+
+  if (
+    needsAmount &&
+    (typeof amountPaise !== 'number' || Number.isNaN(amountPaise) || amountPaise <= 0)
+  ) {
+    const reply = t(lang, 'replies.ask_amount');
+    return {
+      snapshot: {
+        ...prev,
+        state: 'AWAITING_SLOT',
+        pending: {
+          intent,
+          parsed,
+          confirmKind: 'standard',
+          readBackText: reply,
+          missingSlot: 'amount',
+          resolvedCustomer,
+          resolvedLines,
+          source,
+        },
+        lastSpokenText: reply,
+        lastParseResult: parsed,
+      },
+      speakText: reply,
+      didSave: false,
+    };
+  }
+
+  // Resolve helper if HELPER_EVENT
+  if (intent.type === 'HELPER_EVENT') {
+    const helperName = String(intent.slots.helper ?? '');
+    const hRes = resolveHelper(helperName, helpers);
+    if (hRes.status === 'matched') {
+      resolvedHelper = hRes.entity;
+    }
+  }
+
+  // Risk checks
+  const rupees = typeof amountPaise === 'number' ? Math.round(amountPaise / 100) : 0;
+  let confirmKind: ConfirmKind = 'standard';
+  let readBackText = '';
+  let creditWarningText: string | undefined;
+  let amountWords: string | undefined;
+
+  if (rupees >= 1000 && typeof amountPaise === 'number') {
+    amountWords = numberToWords(rupees, lang);
+  }
+
+  // High amount risk rule (> highAmountThresholdPaise, default Rs. 10,000)
+  if (
+    typeof amountPaise === 'number' &&
+    amountPaise > settings.highAmountThresholdPaise
+  ) {
+    confirmKind = 'high_amount';
+    const words = numberToWords(rupees, lang);
+    amountWords = words;
+    readBackText = t(lang, 'replies.high_amount', { amount_words: words });
+  }
+
+  // Duplicate check (within 30 seconds for same customer & amount, checking both tracker and DB entries)
+  const expectedEntryType =
+    intent.type === 'ADD_CREDIT'
+      ? 'CREDIT_GIVEN'
+      : intent.type === 'RECORD_PAYMENT'
+        ? 'PAYMENT_RECEIVED'
+        : undefined;
+  const recentDbDuplicate =
+    resolvedCustomer && typeof amountPaise === 'number' && expectedEntryType
+      ? entries.some(
+          (e) =>
+            !e.reversedBy &&
+            !e.reversalOf &&
+            e.customerId === resolvedCustomer.id &&
+            e.type === expectedEntryType &&
+            e.amountPaise === amountPaise &&
+            Math.abs(nowDate.getTime() - new Date(e.at).getTime()) <= 30000
+        )
+      : false;
+
+  if (
+    confirmKind === 'standard' &&
+    resolvedCustomer &&
+    typeof amountPaise === 'number' &&
+    (recentDbDuplicate ||
+      (ctx.recentSave &&
+        ctx.recentSave.customerId === resolvedCustomer.id &&
+        ctx.recentSave.amountPaise === amountPaise &&
+        nowDate.getTime() - ctx.recentSave.atMs <= 30000))
+  ) {
+    confirmKind = 'duplicate';
+    readBackText = t(lang, 'replies.duplicate');
+  }
+
+  // Credit warning (V7)
+  if (
+    confirmKind === 'standard' &&
+    intent.type === 'ADD_CREDIT' &&
+    resolvedCustomer &&
+    typeof amountPaise === 'number'
+  ) {
+    const ageing = computeCustomerFifoAgeing(
+      entries,
+      resolvedCustomer.id,
+      nowIso,
+      settings.overdueAfterDays
+    );
+    const trust = computeTrustScore(
+      entries,
+      resolvedCustomer.id,
+      nowIso,
+      settings.overdueAfterDays
+    );
+    const wouldExceedLimit =
+      resolvedCustomer.creditLimitPaise !== undefined &&
+      ageing.balancePaise + amountPaise > resolvedCustomer.creditLimitPaise;
+
+    if (
+      trust.tier === 'red' ||
+      (ageing.balancePaise > 0 && ageing.oldestUnpaidDays >= settings.overdueAfterDays) ||
+      wouldExceedLimit
+    ) {
+      confirmKind = 'credit_warning';
+      creditWarningText = t(lang, 'replies.credit_warning', {
+        name: resolvedCustomer.name,
+        balance: Math.round(ageing.balancePaise / 100),
+        days: ageing.oldestUnpaidDays,
+      });
+      readBackText = creditWarningText;
+    }
+  }
+
+  // Payment exceeds balance check (6.5)
+  if (
+    confirmKind === 'standard' &&
+    intent.type === 'RECORD_PAYMENT' &&
+    resolvedCustomer &&
+    typeof amountPaise === 'number'
+  ) {
+    const curBal = getCustomerBalancePaise(entries, resolvedCustomer.id);
+    if (curBal > 0 && amountPaise > curBal) {
+      confirmKind = 'payment_exceeds';
+      readBackText = t(lang, 'replies.payment_exceeds_balance', {
+        balance: Math.round(curBal / 100),
+      });
+    }
+  }
+
+  // Standard read-back templates
+  if (!readBackText) {
+    switch (intent.type) {
+      case 'ADD_CREDIT':
+        readBackText = t(lang, 'replies.confirm_credit', {
+          name: resolvedCustomer?.name ?? String(intent.slots.customer ?? ''),
+          amount: rupees,
+        });
+        break;
+      case 'RECORD_PAYMENT': {
+        const curBal = resolvedCustomer
+          ? getCustomerBalancePaise(entries, resolvedCustomer.id)
+          : 0;
+        const nextBal = Math.max(0, Math.round((curBal - (amountPaise ?? 0)) / 100));
+        readBackText = t(lang, 'replies.confirm_payment', {
+          name: resolvedCustomer?.name ?? '',
+          amount: rupees,
+          balance: nextBal,
+        });
+        break;
+      }
+      case 'RECORD_SALE': {
+        const itemsDesc =
+          resolvedLines && resolvedLines.length > 0
+            ? formatLineSummary(resolvedLines)
+            : t(lang, 'tabs.khata');
+        const modeLabel =
+          intent.slots.mode === 'upi' ? t(lang, 'common.upi') : t(lang, 'common.cash');
+        readBackText = t(lang, 'replies.confirm_sale', {
+          items: itemsDesc,
+          amount: rupees,
+          mode: modeLabel,
+        });
+        break;
+      }
+      case 'RECORD_EXPENSE':
+        readBackText = t(lang, 'replies.confirm_expense', {
+          category: String(intent.slots.category ?? 'other'),
+          amount: rupees,
+        });
+        break;
+      case 'PERSONAL_WITHDRAWAL':
+        readBackText = t(lang, 'replies.confirm_withdrawal', { amount: rupees });
+        break;
+      case 'SET_CUSTOMER_INFO':
+        if (intent.slots.phone) {
+          readBackText = t(lang, 'replies.confirm_customer_phone', {
+            name: resolvedCustomer?.name ?? '',
+            phone: formatPhoneGrouped(String(intent.slots.phone)),
+          });
+        } else {
+          const targetLang = (intent.slots.language as Lang) ?? 'hi';
+          readBackText = t(lang, 'replies.confirm_customer_lang', {
+            name: resolvedCustomer?.name ?? '',
+            lang: getLangDisplayName(targetLang),
+          });
+        }
+        break;
+      case 'HELPER_EVENT':
+        if (intent.slots.type === 'advance') {
+          readBackText = t(lang, 'replies.confirm_helper_advance', {
+            name: resolvedHelper?.name ?? String(intent.slots.helper ?? ''),
+            amount: rupees,
+          });
+        } else {
+          readBackText = t(lang, 'replies.confirm_helper_absent', {
+            name: resolvedHelper?.name ?? String(intent.slots.helper ?? ''),
+          });
+        }
+        break;
+      default:
+        readBackText = t(lang, 'replies.confirm_credit', {
+          name: resolvedCustomer?.name ?? '',
+          amount: rupees,
+        });
+    }
+  }
+
+  const pending: PendingAction = {
+    intent: { ...intent, slots: { ...intent.slots, amountPaise } },
+    parsed,
+    confirmKind,
+    readBackText,
+    amountPaise,
+    amountWords,
+    entityName: resolvedCustomer?.name ?? resolvedHelper?.name,
+    resolvedCustomer,
+    resolvedHelper,
+    resolvedLines,
+    creditWarningText,
+    remainingIntents: ctx.remainingIntents,
+    source,
+  };
+
+  // Optional Fast mode (6.5): credit or payment <= Rs 500, exact match, conf >= 0.9, no warning/duplicate
+  if (
+    settings.fastMode &&
+    confirmKind === 'standard' &&
+    (intent.type === 'ADD_CREDIT' || intent.type === 'RECORD_PAYMENT') &&
+    typeof amountPaise === 'number' &&
+    amountPaise <= 50000 &&
+    resolvedCustomer &&
+    parsed.confidence >= 0.9
+  ) {
+    return confirmPendingAction(
+      db,
+      { ...prev, pending },
+      {
+        enteredBy: ctx.enteredBy,
+        lang,
+        nowDate,
+        source,
+        parsed,
+      }
+    );
+  }
+
+  return {
+    snapshot: {
+      ...prev,
+      state: 'AWAITING_CONFIRM',
+      pending,
+      lastSpokenText: readBackText,
+      lastParseResult: parsed,
+      consecutiveErrors: 0,
+    },
+    speakText: readBackText,
+    didSave: false,
+  };
+}
+
+export async function confirmPendingAction(
+  db: BolMunimDB,
+  prev: DialogueSnapshot,
+  opts: {
+    enteredBy?: string;
+    lang?: Lang;
+    nowDate?: Date;
+    source?: VoiceLog['source'];
+    parsed?: ParseResult;
+    overrideAmountPaise?: number;
+  } = {}
+): Promise<{
+  snapshot: DialogueSnapshot;
+  speakText: string;
+  didSave: boolean;
+  savedGroupId?: string;
+  recentSave?: RecentSaveTracker | null;
+}> {
+  const pending = prev.pending;
+  if (!pending) {
+    return { snapshot: prev, speakText: '', didSave: false };
+  }
+
+  const nowDate = opts.nowDate ?? new Date();
+  const nowIso = nowDate.toISOString();
+  const shop = (await db.shops.toArray())[0];
+  const lang = opts.lang ?? shop?.language ?? 'hi';
+  const profiles = await db.profiles.toArray();
+  const enteredBy = opts.enteredBy ?? profiles[0]?.id ?? 'owner';
+  const source = opts.source ?? pending.source;
+
+  // Handle UPI verification answer
+  if (pending.confirmKind === 'upi_verify' && pending.upiEntryId) {
+    await markUpiVerified(db, pending.upiEntryId, true);
+    const reply = t(lang, 'replies.saved');
+    return {
+      snapshot: {
+        ...prev,
+        state: 'IDLE',
+        pending: null,
+        lastSpokenText: reply,
+      },
+      speakText: reply,
+      didSave: false,
+    };
+  }
+
+  // Handle New Customer creation confirmation -> continue original intent!
+  if (pending.confirmKind === 'new_customer' && pending.newEntityName) {
+    const newCustomer: Customer = {
+      id: ulid(),
+      name: pending.newEntityName,
+      aliases: [],
+      language: lang,
+      remindersOptOut: false,
+      createdAt: nowIso,
+      archived: false,
+      updatedAt: nowIso,
+    };
+    await putWithOutbox(db, 'customers', newCustomer);
+
+    const [customers, items, suppliers, helpers, entries] = await Promise.all([
+      db.customers.toArray(),
+      db.items.toArray(),
+      db.suppliers.toArray(),
+      db.helpers.toArray(),
+      db.ledgerEntries.toArray(),
+    ]);
+
+    return prepareIntentForDialogue(db, prev, pending.intent, pending.parsed, {
+      shop,
+      lang,
+      settings: shop?.settings ?? {
+        fastMode: false,
+        highAmountThresholdPaise: 1000000,
+        overdueAfterDays: 7,
+        reminderQuietHours: { from: '21:00', to: '08:00' },
+        maxRemindersPerWeek: 1,
+        voiceRate: 0.9,
+        targetMarginPct: 15,
+      },
+      customers,
+      items,
+      suppliers,
+      helpers,
+      entries,
+      enteredBy,
+      nowDate,
+      source,
+    });
+  }
+
+  const logId = ulid();
+  await putWithOutbox(db, 'voiceLogs', {
+    id: logId,
+    at: nowIso,
+    transcript: pending.parsed.transcript,
+    lang,
+    parsed: pending.parsed,
+    outcome: 'saved',
+    confidence: pending.parsed.confidence,
+    source,
+  });
+
+  const effectiveAmount = opts.overrideAmountPaise ?? pending.amountPaise ?? 0;
+  let result:
+    | Awaited<ReturnType<typeof commitAddCredit>>
+    | undefined;
+
+  switch (pending.intent.type) {
+    case 'ADD_CREDIT':
+      if (!pending.resolvedCustomer) break;
+      result = await commitAddCredit(db, {
+        customerId: pending.resolvedCustomer.id,
+        customerName: pending.resolvedCustomer.name,
+        amountPaise: effectiveAmount,
+        lines: pending.resolvedLines,
+        note: String(pending.intent.slots.note ?? pending.parsed.transcript),
+        enteredBy,
+        voiceLogId: logId,
+        nowIso,
+      });
+      break;
+
+    case 'RECORD_PAYMENT':
+      if (!pending.resolvedCustomer) break;
+      result = await commitRecordPayment(db, {
+        customerId: pending.resolvedCustomer.id,
+        customerName: pending.resolvedCustomer.name,
+        amountPaise: effectiveAmount,
+        mode: (pending.intent.slots.mode as 'cash' | 'upi') ?? 'cash',
+        note: pending.parsed.transcript,
+        enteredBy,
+        voiceLogId: logId,
+        nowIso,
+      });
+      break;
+
+    case 'RECORD_SALE':
+      result = await commitRecordSale(db, {
+        amountPaise: effectiveAmount,
+        mode: (pending.intent.slots.mode as 'cash' | 'upi') ?? 'cash',
+        customerId: pending.resolvedCustomer?.id,
+        lines: pending.resolvedLines,
+        note: pending.parsed.transcript,
+        enteredBy,
+        voiceLogId: logId,
+        nowIso,
+      });
+      break;
+
+    case 'RECORD_EXPENSE':
+      result = await commitRecordExpense(db, {
+        category: (pending.intent.slots.category as ExpenseCategory) ?? 'other',
+        amountPaise: effectiveAmount,
+        mode: (pending.intent.slots.mode as 'cash' | 'upi') ?? 'cash',
+        note: String(pending.intent.slots.note ?? pending.parsed.transcript),
+        enteredBy,
+        voiceLogId: logId,
+        nowIso,
+      });
+      break;
+
+    case 'PERSONAL_WITHDRAWAL':
+      result = await commitPersonalWithdrawal(db, {
+        amountPaise: effectiveAmount,
+        note: String(pending.intent.slots.note ?? pending.parsed.transcript),
+        enteredBy,
+        voiceLogId: logId,
+        nowIso,
+      });
+      break;
+
+    case 'SET_CUSTOMER_INFO':
+      if (pending.resolvedCustomer) {
+        const updated: Customer = {
+          ...pending.resolvedCustomer,
+          phone:
+            typeof pending.intent.slots.phone === 'string'
+              ? pending.intent.slots.phone
+              : pending.resolvedCustomer.phone,
+          language:
+            typeof pending.intent.slots.language === 'string'
+              ? (pending.intent.slots.language as Lang)
+              : pending.resolvedCustomer.language,
+          updatedAt: nowIso,
+        };
+        await putWithOutbox(db, 'customers', updated);
+      }
+      break;
+
+    case 'HELPER_EVENT':
+      if (pending.resolvedHelper) {
+        await commitHelperEvent(db, {
+          helperId: pending.resolvedHelper.id,
+          helperName: pending.resolvedHelper.name,
+          type: pending.intent.slots.type === 'absent' ? 'ABSENT' : 'ADVANCE',
+          amountPaise: effectiveAmount > 0 ? effectiveAmount : undefined,
+          date: String(pending.intent.slots.date ?? nowIso.slice(0, 10)),
+          enteredBy,
+          voiceLogId: logId,
+          nowIso,
+        });
+      }
+      break;
+  }
+
+  const reply = result
+    ? t(lang, result.replyKey, result.replyParams)
+    : t(lang, 'replies.saved');
+
+  // If UPI payment or sale -> ask "Paisa aa gaya?" right after saving (K2 / H4)
+  if (result?.askUpiVerify && result.upiEntryId) {
+    const verifyPrompt = t(lang, 'replies.paise_aaya');
+    return {
+      snapshot: {
+        ...prev,
+        state: 'AWAITING_CONFIRM',
+        pending: {
+          ...pending,
+          confirmKind: 'upi_verify',
+          readBackText: verifyPrompt,
+          upiEntryId: result.upiEntryId,
+        },
+        lastSavedGroupId: result.groupId,
+        lastSavedSummary: reply,
+        lastSpokenText: `${reply} ${verifyPrompt}`,
+        consecutiveErrors: 0,
+        stampAnimationKey: prev.stampAnimationKey + 1,
+      },
+      speakText: `${reply} ${verifyPrompt}`,
+      didSave: true,
+      savedGroupId: result.groupId,
+      recentSave: {
+        customerId: pending.resolvedCustomer?.id,
+        amountPaise: effectiveAmount,
+        type: pending.intent.type,
+        atMs: nowDate.getTime(),
+      },
+    };
+  }
+
+  return {
+    snapshot: {
+      ...prev,
+      state: result ? 'UNDO_WINDOW' : 'IDLE',
+      pending: null,
+      lastSavedGroupId: result?.groupId ?? prev.lastSavedGroupId,
+      lastSavedSummary: reply,
+      lastSpokenText: reply,
+      consecutiveErrors: 0,
+      showQuickEntry: false,
+      stampAnimationKey: result ? prev.stampAnimationKey + 1 : prev.stampAnimationKey,
+    },
+    speakText: reply,
+    didSave: Boolean(result),
+    savedGroupId: result?.groupId,
+    recentSave: result
+      ? {
+          customerId: pending.resolvedCustomer?.id,
+          amountPaise: effectiveAmount,
+          type: pending.intent.type,
+          atMs: nowDate.getTime(),
+        }
+      : undefined,
+  };
+}
+
+export async function selectDisambiguationOption(
+  db: BolMunimDB,
+  prev: DialogueSnapshot,
+  option: DisambiguateOption,
+  opts: { enteredBy?: string; nowDate?: Date } = {}
+) {
+  if (!prev.pending) {
+    return { snapshot: prev, speakText: '', didSave: false };
+  }
+  const nowDate = opts.nowDate ?? new Date();
+  const shop = (await db.shops.toArray())[0];
+  const lang: Lang = shop?.language ?? 'hi';
+  const [customers, items, suppliers, helpers, entries] = await Promise.all([
+    db.customers.toArray(),
+    db.items.toArray(),
+    db.suppliers.toArray(),
+    db.helpers.toArray(),
+    db.ledgerEntries.toArray(),
+  ]);
+
+  const updatedIntent: Intent = {
+    ...prev.pending.intent,
+    slots: {
+      ...prev.pending.intent.slots,
+      customer: option.entityType === 'customer' ? option.label : prev.pending.intent.slots.customer,
+    },
+  };
+
+  return prepareIntentForDialogue(db, prev, updatedIntent, prev.pending.parsed, {
+    shop,
+    lang,
+    settings: shop?.settings ?? {
+      fastMode: false,
+      highAmountThresholdPaise: 1000000,
+      overdueAfterDays: 7,
+      reminderQuietHours: { from: '21:00', to: '08:00' },
+      maxRemindersPerWeek: 1,
+      voiceRate: 0.9,
+      targetMarginPct: 15,
+    },
+    customers,
+    items,
+    suppliers,
+    helpers,
+    entries,
+    enteredBy: opts.enteredBy ?? 'owner',
+    nowDate,
+    source: prev.pending.source,
+  });
+}

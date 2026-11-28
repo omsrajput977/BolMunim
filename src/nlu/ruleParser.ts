@@ -1,0 +1,1062 @@
+import type {
+  ExpenseCategory,
+  Intent,
+  Lang,
+  ParseResult,
+  Unit,
+} from '@/db/types';
+import synonyms from '@/data/synonyms.json';
+import { normalizeUtterance } from './normaliser';
+import { normalizeQtyAndUnit, normalizeUnit } from './unitMap';
+
+export interface RuleParserContext {
+  customers?: string[];
+  items?: string[];
+  suppliers?: string[];
+  helpers?: string[];
+  today?: Date;
+}
+
+const WEEKDAYS = [
+  'sunday',
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+];
+
+const WEEKDAY_ALIASES: Record<string, number> = {
+  sunday: 0, raviwar: 0, itwar: 0,
+  monday: 1, somwar: 1, somvar: 1,
+  tuesday: 2, mangalwar: 2, mangalvar: 2,
+  wednesday: 3, budhwar: 3, budhvar: 3,
+  thursday: 4, guruwar: 4, brihaspatiwar: 4,
+  friday: 5, shukrawar: 5, shukravar: 5,
+  saturday: 6, shaniwar: 6, shanivar: 6,
+};
+
+const MONTHS: Record<string, number> = {
+  jan: 0, january: 0,
+  feb: 1, february: 1,
+  mar: 2, march: 2,
+  apr: 3, april: 3,
+  may: 4,
+  jun: 5, june: 5,
+  jul: 6, july: 6,
+  aug: 7, august: 7,
+  sep: 8, sept: 8, september: 8,
+  oct: 9, october: 9,
+  nov: 10, november: 10,
+  dec: 11, december: 11,
+};
+
+function toIstDateString(d: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);
+}
+
+export function resolveRelativeDate(text: string, today = new Date()): string | undefined {
+  const lower = text.toLowerCase();
+
+  if (/\b(today|aaj)\b/.test(lower)) {
+    return toIstDateString(today);
+  }
+  if (/\b(kal|tomorrow)\b/.test(lower)) {
+    return toIstDateString(new Date(today.getTime() + 86400000));
+  }
+  if (/\b(parso|day after)\b/.test(lower)) {
+    return toIstDateString(new Date(today.getTime() + 2 * 86400000));
+  }
+
+  for (const [word, targetDow] of Object.entries(WEEKDAY_ALIASES)) {
+    if (new RegExp(`\\b${word}\\b`).test(lower)) {
+      const currentDow = today.getDay();
+      const delta = (targetDow - currentDow + 7) % 7 || 7;
+      return toIstDateString(new Date(today.getTime() + delta * 86400000));
+    }
+  }
+
+  // "15 march" / "march 15"
+  const monthPattern = Object.keys(MONTHS).join('|');
+  const dmMatch = lower.match(new RegExp(`\\b(\\d{1,2})\\s+(${monthPattern})\\b`));
+  if (dmMatch) {
+    const day = Number(dmMatch[1]);
+    const month = MONTHS[dmMatch[2]];
+    let year = today.getFullYear();
+    const candidate = new Date(Date.UTC(year, month, day));
+    if (candidate.getTime() + 86400000 < today.getTime()) {
+      year += 1;
+    }
+    const mm = String(month + 1).padStart(2, '0');
+    const dd = String(day).padStart(2, '0');
+    return `${year}-${mm}-${dd}`;
+  }
+
+  // "28 tarikh" / "28 tareekh" / "28 date"
+  const tarikhMatch = lower.match(/\b(\d{1,2})\s*(?:tarikh|tareekh|tareek|date|th|st|nd|rd)?\b/);
+  if (tarikhMatch && /\b(tarikh|tareekh|tareek|expiry|expire|date)\b/.test(lower)) {
+    const day = Number(tarikhMatch[1]);
+    if (day >= 1 && day <= 31) {
+      let year = today.getFullYear();
+      let month = today.getMonth();
+      if (day < today.getDate()) {
+        month += 1;
+        if (month > 11) {
+          month = 0;
+          year += 1;
+        }
+      }
+      const mm = String(month + 1).padStart(2, '0');
+      const dd = String(day).padStart(2, '0');
+      return `${year}-${mm}-${dd}`;
+    }
+  }
+
+  return undefined;
+}
+
+function detectPeriod(norm: string): 'today' | 'yesterday' | 'week' | 'month' {
+  if (/\b(yesterday|kal)\b/.test(norm)) return 'yesterday';
+  if (/\b(week|hafta|hafte|saptah)\b/.test(norm)) return 'week';
+  if (/\b(month|mahina|mahine|maheena)\b/.test(norm)) return 'month';
+  return 'today';
+}
+
+function detectMode(norm: string): 'cash' | 'upi' | undefined {
+  if (/\b(upi|gpay|google pay|phonepe|paytm|online|qr)\b/.test(norm)) return 'upi';
+  if (/\b(cash|nakad|naqad|rokad)\b/.test(norm)) return 'cash';
+  return undefined;
+}
+
+function detectExpenseCategory(norm: string): ExpenseCategory {
+  const cats = synonyms.expenseCategories as Record<ExpenseCategory, string[]>;
+  for (const [cat, words] of Object.entries(cats)) {
+    for (const w of words) {
+      if (norm.includes(w)) return cat as ExpenseCategory;
+    }
+  }
+  return 'other';
+}
+
+function titleCaseName(raw: string): string {
+  return raw
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => {
+      const lower = w.toLowerCase();
+      if (['ji', 'bhai', 'bhaiya', 'kaka', 'didi', 'anna'].includes(lower)) {
+        return lower;
+      }
+      if (lower === 'mrs' || lower === 'mrs.') return 'Mrs.';
+      return w.charAt(0).toUpperCase() + w.slice(1);
+    })
+    .join(' ');
+}
+
+function cleanEntityPhrase(raw: string): string {
+  return raw
+    .replace(
+      /\b(aaj|kal|parso|rupaye|rupees|rs|cash|upi|se|ke|ka|ki|ko|ne|mein|me|aur|and|total|bika|bike|udhaar|udhar|baaki|baki|likho|likh|diya|diye|di|bheje|bhejo|order|delivery|karni|hai|hain|karo|do)\b/gi,
+      ' '
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export interface ParsedItemLine {
+  name: string;
+  qty: number;
+  unit: Unit;
+  linePaise?: number;
+}
+
+const KNOWN_UNITS = [
+  'kg', 'kilo', 'kilos', 'kilogram', 'kilograms',
+  'g', 'gm', 'gms', 'gram', 'grams',
+  'l', 'ltr', 'ltrs', 'litre', 'litres', 'liter', 'liters',
+  'ml', 'millilitre', 'milliliter',
+  'packet', 'packets', 'pkt', 'pkts', 'puda',
+  'pcs', 'pc', 'piece', 'pieces', 'nag',
+  'bag', 'bags', 'bora', 'bori', 'katta',
+  'dozen', 'darjan', 'darzan',
+  'box', 'boxes', 'dabba', 'peti',
+];
+
+const STOP_ITEM_WORDS = new Set([
+  'bika', 'bike', 'bikri', 'sale', 'udhaar', 'udhar', 'baaki', 'baki',
+  'likho', 'order', 'bhej', 'bhejo', 'delivery', 'karni', 'hai', 'hain',
+  'total', 'cash', 'upi', 'rupaye', 'rupees', 'rs', 'ka', 'ki', 'ke', 'ko',
+  'se', 'di', 'diya', 'diye', 'aa', 'gaya', 'gayi', 'pack', 'nikal',
+]);
+
+/**
+ * Extracts item lines such as:
+ *  - "12 packet Maggi"
+ *  - "2 kg cheeni"
+ *  - "1.5 kg chawal aur 1 packet namak"
+ *  - "1 Surf Excel"
+ */
+export function extractItemLines(norm: string): ParsedItemLine[] {
+  const lines: ParsedItemLine[] = [];
+  const cleaned = norm
+    .replace(/\b(aaj|delivery\s+karni\s+hai|bhej\s+do|order\s+aa\s+gaya|ka\s+order)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const tokens = cleaned.split(/\s+/).filter(Boolean);
+  let i = 0;
+
+  while (i < tokens.length) {
+    const tok = tokens[i];
+    if (!/^\d+(?:\.\d+)?$/.test(tok)) {
+      i++;
+      continue;
+    }
+
+    const qtyRaw = Number(tok);
+    const prev = i > 0 ? tokens[i - 1] : '';
+    const next = tokens[i + 1] ?? '';
+
+    // Skip numbers that represent totals, currency amounts, dates, or day counts
+    if (
+      prev === 'total' ||
+      prev === 'rs' ||
+      ['rupaye', 'rupees', 'rs', 'din', 'days', 'tarikh', 'tareekh', 'date', 'se', 'pe', 'par'].includes(next)
+    ) {
+      i++;
+      continue;
+    }
+
+    const maybeUnit = normalizeUnit(next);
+    if (maybeUnit) {
+      let j = i + 2;
+      const nameTokens: string[] = [];
+      while (j < tokens.length && nameTokens.length < 3) {
+        const t = tokens[j];
+        if (/^\d+(?:\.\d+)?$/.test(t) || t === 'aur' || t === 'and' || STOP_ITEM_WORDS.has(t)) {
+          break;
+        }
+        nameTokens.push(t);
+        j++;
+      }
+      if (nameTokens.length > 0) {
+        const { qty, unit } = normalizeQtyAndUnit(qtyRaw, next);
+        lines.push({
+          name: titleCaseName(nameTokens.join(' ')),
+          qty,
+          unit,
+        });
+        i = j;
+        continue;
+      }
+    } else if (next && !STOP_ITEM_WORDS.has(next) && next !== 'aur' && next !== 'and') {
+      // Bare countable item without unit word (e.g. "1 surf excel")
+      let j = i + 1;
+      const nameTokens: string[] = [];
+      while (j < tokens.length && nameTokens.length < 3) {
+        const t = tokens[j];
+        if (/^\d+(?:\.\d+)?$/.test(t) || t === 'aur' || t === 'and' || STOP_ITEM_WORDS.has(t)) {
+          break;
+        }
+        nameTokens.push(t);
+        j++;
+      }
+      if (nameTokens.length > 0) {
+        lines.push({
+          name: titleCaseName(nameTokens.join(' ')),
+          qty: qtyRaw,
+          unit: 'packet',
+        });
+        i = j;
+        continue;
+      }
+    }
+
+    i++;
+  }
+
+  return lines;
+}
+
+function extractCustomerPrefix(norm: string): string | undefined {
+  // Matches "<Name> ke/ka/ki/ko/ne ..."
+  const match = norm.match(
+    /^([a-z\s.]{2,40}?)\s+(?:ke|ka|ki|ko|ne)\b/
+  );
+  if (!match) return undefined;
+  const candidate = match[1]
+    .replace(/\b(aaj|kal|parso|abhi|ek)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!candidate) return undefined;
+  // Ignore interrogatives / system words
+  if (/^(kiska|kisko|kis|kaun|kya|kitna|kitne|din|aaj|ghar|is|sabse)$/.test(candidate)) {
+    return undefined;
+  }
+  return titleCaseName(candidate);
+}
+
+function extractAmountRupees(norm: string, excludeValues: number[] = []): number | undefined {
+  // Prefer explicit currency-labeled number or "total <num>"
+  const totalMatch = norm.match(/\btotal\s+(\d+(?:\.\d+)?)\b/);
+  if (totalMatch) return Number(totalMatch[1]);
+
+  const currencyMatch = norm.match(
+    /(?:(\d+(?:\.\d+)?)\s*(?:rupaye|rupees|rs)\b|\b(?:rs|rupaye|rupees)\s*(\d+(?:\.\d+)?))/
+  );
+  if (currencyMatch) {
+    return Number(currencyMatch[1] ?? currencyMatch[2]);
+  }
+
+  // Extract all numbers not tied directly to a unit/date/days
+  const unitPattern = new RegExp(`^(${KNOWN_UNITS.join('|')}|din|days|tarikh|tareekh)$`);
+  const tokens = norm.split(/\s+/);
+  const candidates: number[] = [];
+
+  for (let i = 0; i < tokens.length; i++) {
+    if (!/^\d+(?:\.\d+)?$/.test(tokens[i])) continue;
+    const val = Number(tokens[i]);
+    const next = tokens[i + 1] ?? '';
+    if (unitPattern.test(next)) continue;
+    if (excludeValues.includes(val)) continue;
+    candidates.push(val);
+  }
+
+  if (candidates.length === 0) return undefined;
+  return candidates[candidates.length - 1];
+}
+
+function isSupplierName(name: string, suppliers?: string[]): boolean {
+  if (!suppliers || suppliers.length === 0) return false;
+  const lower = name.toLowerCase();
+  return suppliers.some((s) => {
+    const sLower = s.toLowerCase();
+    return sLower.includes(lower) || lower.includes(sLower.split(' ')[0]);
+  });
+}
+
+function parseSingleClause(
+  rawTranscript: string,
+  norm: string,
+  context?: RuleParserContext
+): Intent | null {
+  const today = context?.today ?? new Date();
+
+  // 1. Short confirmation / control utterances
+  if (/^(haan|ha|han|yes|sahi|sahi hai|theek hai|thik hai|ok|okay|bilkul|kar do|likh do)$/.test(norm)) {
+    return { type: 'CONFIRM_YES', confidence: 0.98, slots: {} };
+  }
+
+  // Amendment like "nahi 300" or "galat 300"
+  const amendMatch = norm.match(/^(?:nahi|na|galat|no)\s+(\d+(?:\.\d+)?)(?:\s*(?:rupaye|rs|rupees))?$/);
+  if (amendMatch) {
+    const amtPaise = Math.round(Number(amendMatch[1]) * 100);
+    return {
+      type: 'CONFIRM_NO',
+      confidence: 0.95,
+      slots: { amendmentAmountPaise: amtPaise },
+    };
+  }
+
+  if (/^(nahi|na|no|galat|mat)$/.test(norm)) {
+    return { type: 'CONFIRM_NO', confidence: 0.98, slots: {} };
+  }
+  if (/^(cancel|rehne do|chhodo|band karo)$/.test(norm)) {
+    return { type: 'CANCEL', confidence: 0.96, slots: {} };
+  }
+  if (/^(undo|wapas|wapas lo)$/.test(norm)) {
+    return { type: 'UNDO', confidence: 0.98, slots: {} };
+  }
+  const undoAmendMatch = norm.match(/pichli entry.*\b(\d+(?:\.\d+)?)\b/);
+  if (undoAmendMatch) {
+    return {
+      type: 'UNDO',
+      confidence: 0.92,
+      slots: { amendmentAmountPaise: Math.round(Number(undoAmendMatch[1]) * 100) },
+    };
+  }
+  if (/\b(pichli entry galat|pichli entry hata|undo last)\b/.test(norm)) {
+    return { type: 'UNDO', confidence: 0.94, slots: {} };
+  }
+  if (/^(dobara bolo|phir se|repeat)$/.test(norm)) {
+    return { type: 'REPEAT', confidence: 0.95, slots: {} };
+  }
+  if (/^(help|madad|kya bol sakte hain)$/.test(norm)) {
+    return { type: 'HELP', confidence: 0.95, slots: {} };
+  }
+
+  // Language switch
+  const langMap: Record<string, Lang> = {
+    english: 'en', angrezi: 'en',
+    hindi: 'hi',
+    tamil: 'ta',
+    kannada: 'kn',
+    marathi: 'mr',
+  };
+  const langSwitchMatch = norm.match(
+    /^(?:(english|angrezi|hindi|tamil|kannada|marathi)(?:\s+mein\s+(?:bolo|karo|badlo))?|switch\s+to\s+(english|hindi|tamil|kannada|marathi))$/
+  );
+  if (langSwitchMatch) {
+    const picked = (langSwitchMatch[1] ?? langSwitchMatch[2]) as string;
+    return {
+      type: 'SWITCH_LANGUAGE',
+      confidence: 0.96,
+      slots: { language: langMap[picked] ?? 'hi' },
+    };
+  }
+
+  // 2. Day close
+  if (/\b(din ka hisaab band|day close|hisaab band karo)\b/.test(norm)) {
+    const cashMatch = norm.match(/\bcash\s+(\d+(?:\.\d+)?)\b/);
+    const upiMatch = norm.match(/\bupi\s+(\d+(?:\.\d+)?)\b/);
+    return {
+      type: 'DAY_CLOSE',
+      confidence: 0.94,
+      slots: {
+        cashCountedPaise: cashMatch ? Math.round(Number(cashMatch[1]) * 100) : undefined,
+        upiTotalPaise: upiMatch ? Math.round(Number(upiMatch[1]) * 100) : undefined,
+      },
+    };
+  }
+
+  // 3. License reminder
+  if (/\b(fssai|shop act|trade|license|licence|gst)\b/.test(norm) && /\b(renewal|yaad|renew)\b/.test(norm)) {
+    let licenseType: 'FSSAI' | 'SHOP_ACT' | 'TRADE' | 'GST' | 'OTHER' = 'OTHER';
+    if (norm.includes('fssai')) licenseType = 'FSSAI';
+    else if (norm.includes('shop act')) licenseType = 'SHOP_ACT';
+    else if (norm.includes('trade')) licenseType = 'TRADE';
+    else if (norm.includes('gst')) licenseType = 'GST';
+    const dueDate = resolveRelativeDate(norm, today);
+    return {
+      type: 'SET_LICENSE_REMINDER',
+      confidence: 0.92,
+      slots: { licenseType, dueDate },
+    };
+  }
+
+  // 4. Reports & Hisaab queries
+  if (/\b(gst summary|financial passport|passport|invoice)\b/.test(norm)) {
+    let reportType = 'gst_summary';
+    if (norm.includes('passport')) reportType = 'passport';
+    else if (norm.includes('invoice')) reportType = 'invoice';
+    return {
+      type: 'EXPORT_REPORT',
+      confidence: 0.9,
+      slots: { type: reportType, period: detectPeriod(norm) },
+    };
+  }
+
+  if (/\b(hisaab bhejo|statement bhejo)\b/.test(norm)) {
+    return {
+      type: 'EXPORT_REPORT',
+      confidence: 0.92,
+      slots: { type: 'statement', customer: extractCustomerPrefix(norm) },
+    };
+  }
+
+  if (/\b(profit|kamai|munafa|kitna kamaya)\b/.test(norm)) {
+    return {
+      type: 'QUERY_PROFIT',
+      confidence: 0.93,
+      slots: { period: detectPeriod(norm) },
+    };
+  }
+
+  if (/\b(sabse zyada kya bika|sabse jada kya bika|top item|best seller)\b/.test(norm)) {
+    return {
+      type: 'QUERY_TOP_ITEMS',
+      confidence: 0.93,
+      slots: { period: detectPeriod(norm), metric: 'qty' },
+    };
+  }
+
+  if (/\b(sabse zyada bheed|peak hour|bheed kab)\b/.test(norm)) {
+    return {
+      type: 'QUERY_PEAK_HOURS',
+      confidence: 0.91,
+      slots: { period: detectPeriod(norm) },
+    };
+  }
+
+  if (/\b(kharcha kitna|expense kitna|kitna kharcha)\b/.test(norm)) {
+    return {
+      type: 'QUERY_EXPENSES',
+      confidence: 0.92,
+      slots: { period: detectPeriod(norm), category: detectExpenseCategory(norm) },
+    };
+  }
+
+  if (/\b(kitna bika|hafta ka summary|hafte ka summary|total sale|sales kitni|cash kitna hona chahiye)\b/.test(norm)) {
+    return {
+      type: 'QUERY_SALES',
+      confidence: 0.9,
+      slots: {
+        period: detectPeriod(norm),
+        summary: norm.includes('summary'),
+        cashCheck: norm.includes('cash kitna'),
+      },
+    };
+  }
+
+  // 5. Stock & Supplier intents
+  if (/\b(maang raha|maang rahi|maangte hain jo nahi|nahi tha)\b/.test(norm)) {
+    if (/\b(kya maangte|missed demand|kya nahi hai)\b/.test(norm)) {
+      return { type: 'QUERY_STOCK', confidence: 0.9, slots: { filter: 'missed' } };
+    }
+    const demandMatch = norm.match(/\bcustomer\s+(.+?)\s+maang/);
+    const rawItem = demandMatch
+      ? titleCaseName(demandMatch[1])
+      : titleCaseName(cleanEntityPhrase(norm.replace(/\bek\s+customer\b/g, '')));
+    return {
+      type: 'LOG_MISSED_DEMAND',
+      confidence: 0.9,
+      slots: { itemOrBrand: rawItem },
+    };
+  }
+
+  if (/\bscheme\b/.test(norm)) {
+    // "Ramesh ki scheme 10 atta pe 1 free"
+    const supplier = extractCustomerPrefix(norm);
+    const schemeMatch = norm.match(
+      /(\d+)\s+([a-z0-9\s]+?)\s+(?:pe|par|on)\s+(\d+)\s+free/
+    );
+    return {
+      type: 'RECORD_SCHEME',
+      confidence: 0.92,
+      slots: {
+        supplier,
+        item: schemeMatch ? titleCaseName(schemeMatch[2]) : undefined,
+        buyQty: schemeMatch ? Number(schemeMatch[1]) : undefined,
+        freeQty: schemeMatch ? Number(schemeMatch[3]) : undefined,
+      },
+    };
+  }
+
+  if (/\b(ka rate|rate .* hua|price .* hua|kharid rate)\b/.test(norm)) {
+    // "atta ka rate 42 se 45 hua Ramesh ke yahan"
+    const itemMatch = norm.match(/^([a-z0-9\s]+?)\s+(?:ka\s+)?rate\b/);
+    const rateMatch = norm.match(/(?:(\d+(?:\.\d+)?)\s+se\s+)?(\d+(?:\.\d+)?)\s*(?:hua|hai|rupaye)?/);
+    const supMatch = norm.match(/\b([a-z]+)\s+ke\s+yahan\b/);
+    const newRate = rateMatch ? Number(rateMatch[2]) : extractAmountRupees(norm);
+    return {
+      type: 'UPDATE_PRICE',
+      confidence: 0.91,
+      slots: {
+        item: itemMatch ? titleCaseName(itemMatch[1]) : undefined,
+        costPaise: newRate !== undefined ? Math.round(newRate * 100) : undefined,
+        supplier: supMatch ? titleCaseName(supMatch[1]) : undefined,
+      },
+    };
+  }
+
+  if (/\b(kis se sasta|sabse sasta|price compare)\b/.test(norm)) {
+    const itemMatch = norm.match(/^([a-z0-9\s]+?)\s+(?:kis\s+se|sabse)\b/);
+    return {
+      type: 'QUERY_PRICE_COMPARE',
+      confidence: 0.91,
+      slots: { item: itemMatch ? titleCaseName(itemMatch[1]) : undefined },
+    };
+  }
+
+  if (/\b(order aa gaya|delivery aa|maal aa gaya)\b/.test(norm)) {
+    const lines = extractItemLines(norm);
+    const amt = extractAmountRupees(norm, lines.map((l) => l.qty));
+    return {
+      type: 'RECEIVE_DELIVERY',
+      confidence: 0.92,
+      slots: {
+        lines,
+        amountPaise: amt !== undefined ? Math.round(amt * 100) : undefined,
+        mode: detectMode(norm),
+      },
+    };
+  }
+
+  if (/\b(jo kam hai sab ka order banao|sab ka order banao|reorder all)\b/.test(norm)) {
+    return {
+      type: 'CREATE_SUPPLIER_ORDER',
+      confidence: 0.92,
+      slots: { reorderAll: true, lines: [] },
+    };
+  }
+
+  if (/\border\s+(?:bhejo|banao|karo)\b/.test(norm) && /\bko\b/.test(norm)) {
+    // "atta kam hai Ramesh ko 5 bag ka order bhejo"
+    const lines = extractItemLines(norm);
+    const koMatch = norm.match(/(?:hai\s+)?([a-z\s]+?)\s+ko\s+\d/);
+    let supplier = koMatch ? titleCaseName(cleanEntityPhrase(koMatch[1])) : undefined;
+    if (!supplier && context?.suppliers) {
+      for (const s of context.suppliers) {
+        if (norm.includes(s.toLowerCase().split(' ')[0])) {
+          supplier = s;
+          break;
+        }
+      }
+    }
+    // If lines didn't capture item name (because "atta" appeared earlier: "atta kam hai Ramesh ko 5 bag ka order bhejo"), patch item name!
+    if (lines.length === 0) {
+      const qtyUnitMatch = norm.match(
+        new RegExp(`(\\d+(?:\\.\\d+)?)\\s+(${KNOWN_UNITS.join('|')})`)
+      );
+      const itemPrefix = norm.match(/^([a-z0-9\s]+?)\s+(?:kam|khatam)\b/);
+      if (qtyUnitMatch && itemPrefix) {
+        const { qty, unit } = normalizeQtyAndUnit(Number(qtyUnitMatch[1]), qtyUnitMatch[2]);
+        lines.push({ name: titleCaseName(itemPrefix[1]), qty, unit });
+      }
+    }
+    return {
+      type: 'CREATE_SUPPLIER_ORDER',
+      confidence: 0.91,
+      slots: { supplier, lines },
+    };
+  }
+
+  if (/\b(expiry|expire)\b/.test(norm)) {
+    if (/\b(kitna aane wala|kya expire|expiring)\b/.test(norm)) {
+      return { type: 'QUERY_STOCK', confidence: 0.9, slots: { filter: 'expiring' } };
+    }
+    const itemMatch = norm.match(/^([a-z0-9\s]+?)\s+(?:ka|ki)\s+expiry\b/);
+    return {
+      type: 'SET_EXPIRY',
+      confidence: 0.91,
+      slots: {
+        item: itemMatch ? titleCaseName(itemMatch[1]) : undefined,
+        expiryDate: resolveRelativeDate(norm, today),
+      },
+    };
+  }
+
+  if (/\b(khatam|khatm|out of stock)\b/.test(norm)) {
+    const itemName = titleCaseName(
+      norm.replace(/\b(khatam|khatm|ho gaya|ho gayi|hai|out of stock)\b/g, ' ').trim()
+    );
+    return {
+      type: 'MARK_LOW_STOCK',
+      confidence: 0.93,
+      slots: { item: itemName },
+    };
+  }
+
+  if (/\bse\s+kam\s+ho\s+to\b/.test(norm)) {
+    const m = norm.match(/^([a-z0-9\s]+?)\s+(\d+(?:\.\d+)?)\s+se\s+kam/);
+    return {
+      type: 'SET_LOW_STOCK_LEVEL',
+      confidence: 0.91,
+      slots: {
+        item: m ? titleCaseName(m[1]) : undefined,
+        qty: m ? Number(m[2]) : undefined,
+      },
+    };
+  }
+
+  if (/\bka\s+stock\b/.test(norm) || /\bstock\s+\d+/.test(norm)) {
+    const itemMatch = norm.match(/^([a-z0-9\s]+?)\s+ka\s+stock/);
+    const qtyMatch = norm.match(
+      new RegExp(`(\\d+(?:\\.\\d+)?)\\s*(${KNOWN_UNITS.join('|')})?\\s*(?:hai)?$`)
+    );
+    const qty = qtyMatch ? Number(qtyMatch[1]) : undefined;
+    const rawUnit = qtyMatch?.[2];
+    const unit = rawUnit ? normalizeUnit(rawUnit) ?? 'pcs' : undefined;
+    return {
+      type: 'SET_STOCK',
+      confidence: 0.92,
+      slots: {
+        item: itemMatch ? titleCaseName(itemMatch[1]) : undefined,
+        qty,
+        unit,
+      },
+    };
+  }
+
+  if (/\b(kya kya kam hai|low stock|nahi bik raha|dead stock|stock batao)\b/.test(norm)) {
+    const filter = /\b(nahi bik raha|dead)\b/.test(norm) ? 'dead' : 'low';
+    return { type: 'QUERY_STOCK', confidence: 0.92, slots: { filter } };
+  }
+
+  // 6. Bol-Order intents
+  if (/\b(pichla order dubara|repeat order|pichla order)\b/.test(norm)) {
+    return {
+      type: 'REPEAT_ORDER',
+      confidence: 0.92,
+      slots: { customer: extractCustomerPrefix(norm) },
+    };
+  }
+
+  if (/\border\b/.test(norm) && /\b(pack ho gaya|nikal gaya|pahunch gaya|deliver ho gaya|paisa mil gaya|cancel)\b/.test(norm)) {
+    let status = 'CONFIRMED';
+    if (norm.includes('pack')) status = 'PACKED';
+    else if (norm.includes('nikal')) status = 'OUT_FOR_DELIVERY';
+    else if (norm.includes('pahunch') || norm.includes('deliver')) status = 'DELIVERED';
+    else if (norm.includes('paisa mil')) status = 'PAID';
+    else if (norm.includes('cancel')) status = 'CANCELLED';
+    return {
+      type: 'UPDATE_ORDER_STATUS',
+      confidence: 0.92,
+      slots: {
+        customer: extractCustomerPrefix(norm),
+        status,
+      },
+    };
+  }
+
+  if (/\bka\s+order\b/.test(norm) || /^order\b/.test(norm)) {
+    const customer = extractCustomerPrefix(norm);
+    const afterOrder = norm.replace(/^.*?\border\b\s*/, '');
+    const lines = extractItemLines(afterOrder);
+    const delivery = /\b(delivery|deliver|bhej|ghar)\b/.test(norm);
+    return {
+      type: 'CREATE_ORDER',
+      confidence: 0.91,
+      slots: {
+        customer,
+        lines,
+        delivery,
+      },
+    };
+  }
+
+  // 7. Bol-Vasooli intents
+  if (/\breminder\s+mat\s+bhejo\b|\breminder\s+band\b/.test(norm)) {
+    return {
+      type: 'OPT_OUT_REMINDERS',
+      confidence: 0.94,
+      slots: { customer: extractCustomerPrefix(norm) },
+    };
+  }
+
+  if (/\b(yaad dilao|reminder bhejo)\b/.test(norm)) {
+    const daysMatch = norm.match(/\b(\d+)\s*din\b/);
+    const customer = /\bsabko\b|\bwalon\b/.test(norm)
+      ? undefined
+      : extractCustomerPrefix(norm);
+    return {
+      type: 'SEND_REMINDERS',
+      confidence: 0.92,
+      slots: {
+        minDays: daysMatch ? Number(daysMatch[1]) : undefined,
+        customer,
+        all: /\bsabko\b/.test(norm),
+      },
+    };
+  }
+
+  if (/\b(ne kaha|bola .* denge|promise)\b/.test(norm)) {
+    const customer = extractCustomerPrefix(norm);
+    const date = resolveRelativeDate(norm, today);
+    const amt = extractAmountRupees(norm);
+    return {
+      type: 'PROMISE_TO_PAY',
+      confidence: 0.91,
+      slots: {
+        customer,
+        date,
+        amountPaise: amt !== undefined ? Math.round(amt * 100) : undefined,
+      },
+    };
+  }
+
+  if (/\b(write off|maaf karo)\b/.test(norm)) {
+    const customer = extractCustomerPrefix(norm);
+    const amt = extractAmountRupees(norm);
+    return {
+      type: 'WRITE_OFF',
+      confidence: 0.93,
+      slots: {
+        customer,
+        amountPaise: amt !== undefined ? Math.round(amt * 100) : undefined,
+      },
+    };
+  }
+
+  if (/\b(ki limit|credit limit)\b/.test(norm)) {
+    const customer = extractCustomerPrefix(norm);
+    const amt = extractAmountRupees(norm);
+    return {
+      type: 'SET_CREDIT_LIMIT',
+      confidence: 0.92,
+      slots: {
+        customer,
+        amountPaise: amt !== undefined ? Math.round(amt * 100) : undefined,
+      },
+    };
+  }
+
+  // 8. Bol-Khata intents
+  // Helper events
+  if (/\badvance\b/.test(norm) && /\b(diya|diye|liya)\b/.test(norm)) {
+    const koMatch = norm.match(/^([a-z\s]+?)\s+ko\b/);
+    const amt = extractAmountRupees(norm);
+    return {
+      type: 'HELPER_EVENT',
+      confidence: 0.93,
+      slots: {
+        helper: koMatch ? titleCaseName(koMatch[1]) : undefined,
+        type: 'advance',
+        amountPaise: amt !== undefined ? Math.round(amt * 100) : undefined,
+        date: toIstDateString(today),
+      },
+    };
+  }
+  if (/\b(aaj nahi aaya|nahi aayi|absent)\b/.test(norm)) {
+    const nameMatch = norm.match(/^([a-z\s]+?)\s+(?:aaj|nahi|absent)\b/);
+    return {
+      type: 'HELPER_EVENT',
+      confidence: 0.91,
+      slots: {
+        helper: nameMatch ? titleCaseName(nameMatch[1]) : undefined,
+        type: 'absent',
+        date: toIstDateString(today),
+      },
+    };
+  }
+
+  // Set customer phone or reminder language
+  const phoneMatch = norm.match(/\b(\d{10})\b/);
+  if (phoneMatch && /\b(number|phone|mobile)\b/.test(norm)) {
+    return {
+      type: 'SET_CUSTOMER_INFO',
+      confidence: 0.94,
+      slots: {
+        customer: extractCustomerPrefix(norm),
+        phone: phoneMatch[1],
+      },
+    };
+  }
+  if (/\b(tamil|kannada|marathi|hindi|english)\s+mein\s+reminder\b/.test(norm)) {
+    const m = norm.match(/\b(tamil|kannada|marathi|hindi|english)\s+mein\s+reminder\b/);
+    const target = m ? langMap[m[1]] : 'hi';
+    return {
+      type: 'SET_CUSTOMER_INFO',
+      confidence: 0.92,
+      slots: {
+        customer: extractCustomerPrefix(norm),
+        language: target,
+      },
+    };
+  }
+
+  // Queries: pending list, vasooli summary, balance
+  if (/\b(kiska kitna baaki|kisko kitna baaki|vasooli ka haal)\b/.test(norm)) {
+    return {
+      type: 'QUERY_PENDING',
+      confidence: 0.95,
+      slots: { vasooliSummary: norm.includes('vasooli') },
+    };
+  }
+
+  if (/\b(kitna baaki|kitna dena hai|ka balance|ka hisaab)\b/.test(norm)) {
+    const entityName = extractCustomerPrefix(norm);
+    // Check if Raju / helper hisaab
+    if (
+      entityName &&
+      context?.helpers?.some((h) => h.toLowerCase() === entityName.toLowerCase())
+    ) {
+      return {
+        type: 'HELPER_EVENT',
+        confidence: 0.9,
+        slots: { helper: entityName, type: 'query' },
+      };
+    }
+    return {
+      type: 'QUERY_BALANCE',
+      confidence: 0.93,
+      slots: {
+        customer: entityName,
+        isSupplier: entityName ? isSupplierName(entityName, context?.suppliers) : false,
+      },
+    };
+  }
+
+  // Personal withdrawal
+  if (/\b(ghar ke liye|apne liye|personal)\b/.test(norm) && /\b(nikale|nikala|liya|liye)\b/.test(norm)) {
+    const amt = extractAmountRupees(norm);
+    return {
+      type: 'PERSONAL_WITHDRAWAL',
+      confidence: 0.94,
+      slots: {
+        amountPaise: amt !== undefined ? Math.round(amt * 100) : undefined,
+        note: rawTranscript.trim(),
+      },
+    };
+  }
+
+  // Expense
+  if (/\b(bijli|electricity|kiraya|rent|tankhwah|salary|gaadi|transport|bill|kharch|kharcha)\b/.test(norm)) {
+    const amt = extractAmountRupees(norm);
+    return {
+      type: 'RECORD_EXPENSE',
+      confidence: 0.92,
+      slots: {
+        category: detectExpenseCategory(norm),
+        amountPaise: amt !== undefined ? Math.round(amt * 100) : undefined,
+        mode: detectMode(norm) ?? 'cash',
+        note: rawTranscript.trim(),
+      },
+    };
+  }
+
+  // Credit (udhaar) — check before bare sale when "udhaar" / "baaki" is present!
+  if (/\b(udhaar|udhar|baaki|baki)\b/.test(norm)) {
+    const customer = extractCustomerPrefix(norm);
+    const items = extractItemLines(norm);
+    const amt = extractAmountRupees(
+      norm,
+      items.map((l) => l.qty)
+    );
+    const amountPaise = amt !== undefined ? Math.round(amt * 100) : undefined;
+    return {
+      type: 'ADD_CREDIT',
+      confidence: customer && amountPaise !== undefined && amountPaise > 0 ? 0.95 : 0.78,
+      slots: {
+        customer,
+        amountPaise,
+        items: items.length > 0 ? items : undefined,
+        note: rawTranscript.trim(),
+      },
+    };
+  }
+
+  // Supplier payment ("Ramesh ko 2000 diye") vs Customer payment ("Sharma ji ne 200 diye")
+  if (/\b(diye|diya|bheje|bheja|jama|mila|mile|paid|received)\b/.test(norm)) {
+    const entity = extractCustomerPrefix(norm);
+    const amt = extractAmountRupees(norm);
+    const amountPaise = amt !== undefined ? Math.round(amt * 100) : undefined;
+    const mode = detectMode(norm) ?? 'cash';
+
+    if (
+      entity &&
+      (/\bko\b/.test(norm) || isSupplierName(entity, context?.suppliers)) &&
+      isSupplierName(entity, context?.suppliers)
+    ) {
+      return {
+        type: 'SUPPLIER_PAYMENT',
+        confidence: 0.93,
+        slots: { supplier: entity, amountPaise, mode },
+      };
+    }
+
+    if (entity || amountPaise !== undefined) {
+      return {
+        type: 'RECORD_PAYMENT',
+        confidence: entity && amountPaise !== undefined ? 0.94 : 0.78,
+        slots: {
+          customer: entity,
+          amountPaise,
+          mode,
+        },
+      };
+    }
+  }
+
+  // Record Sale (item lines or "bika" / "sale")
+  const saleLines = extractItemLines(norm);
+  if (/\b(bika|bike|bikri|sale|becha|bechi)\b/.test(norm) || saleLines.length > 0) {
+    const amt = extractAmountRupees(
+      norm,
+      saleLines.map((l) => l.qty)
+    );
+    const mode = detectMode(norm) ?? 'cash';
+    const customer = /\b(aaj)\b/.test(norm) ? undefined : extractCustomerPrefix(norm);
+    return {
+      type: 'RECORD_SALE',
+      confidence: saleLines.length > 0 || amt !== undefined ? 0.92 : 0.72,
+      slots: {
+        items: saleLines,
+        amountPaise: amt !== undefined ? Math.round(amt * 100) : undefined,
+        mode,
+        customer,
+      },
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Deterministic rule parser (fast path + offline fallback).
+ */
+export function parseWithRules(
+  transcript: string,
+  langHint: Lang = 'hi',
+  context?: RuleParserContext
+): ParseResult {
+  const { normalized, hasNonLatinScript } = normalizeUtterance(transcript);
+
+  if (!normalized || hasNonLatinScript) {
+    return {
+      transcript,
+      language: hasNonLatinScript ? langHint : 'mixed',
+      confidence: 0.25,
+      intents: [{ type: 'UNKNOWN', confidence: 0.25, slots: {} }],
+    };
+  }
+
+  // Check if utterance has two distinct clauses (e.g. a sale + a credit in one sentence)
+  const splitCandidates = normalized
+    .split(/\s*(?:,\s*(?:aur|and)\s*|\.\s+|\baur\s+(?=[a-z]+\s+(?:ke|ka|ki|ne|ko)\b))/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const intents: Intent[] = [];
+  if (splitCandidates.length > 1) {
+    for (const part of splitCandidates) {
+      const intent = parseSingleClause(transcript, part, context);
+      if (intent && intent.type !== 'UNKNOWN') {
+        intents.push(intent);
+      }
+    }
+  }
+
+  if (intents.length === 0) {
+    const single = parseSingleClause(transcript, normalized, context);
+    if (single) {
+      intents.push(single);
+    }
+  }
+
+  if (intents.length === 0) {
+    return {
+      transcript,
+      language: langHint,
+      confidence: 0.2,
+      intents: [{ type: 'UNKNOWN', confidence: 0.2, slots: {} }],
+    };
+  }
+
+  // Check missing slots for clarify hints
+  const first = intents[0];
+  let needsClarification: ParseResult['needsClarification'];
+
+  if (first.type === 'ADD_CREDIT') {
+    if (!first.slots.customer) {
+      needsClarification = { slot: 'customer', question_key: 'replies.ask_customer' };
+    } else if (
+      typeof first.slots.amountPaise !== 'number' ||
+      first.slots.amountPaise <= 0
+    ) {
+      needsClarification = { slot: 'amount', question_key: 'replies.ask_amount' };
+    }
+  } else if (first.type === 'RECORD_PAYMENT') {
+    if (!first.slots.customer) {
+      needsClarification = { slot: 'customer', question_key: 'replies.ask_customer' };
+    } else if (
+      typeof first.slots.amountPaise !== 'number' ||
+      first.slots.amountPaise <= 0
+    ) {
+      needsClarification = { slot: 'amount', question_key: 'replies.ask_amount' };
+    }
+  }
+
+  const avgConf =
+    intents.reduce((acc, it) => acc + it.confidence, 0) / intents.length;
+
+  return {
+    transcript,
+    language: langHint,
+    confidence: Number(avgConf.toFixed(2)),
+    intents,
+    needsClarification,
+  };
+}

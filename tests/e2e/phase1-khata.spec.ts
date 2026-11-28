@@ -1,0 +1,90 @@
+import { test, expect, type Page } from '@playwright/test';
+
+async function completeOnboardingWithDemo(page: Page) {
+  await page.goto('/');
+  await page.getByTestId('onboarding-start-btn').click();
+  await expect(page.getByTestId('shop-name-header')).toContainText('Sai Kirana Store');
+}
+
+async function speakViaDebug(page: Page, transcript: string) {
+  await page.getByTestId('open-debug-input-btn').click();
+  await page.getByTestId('debug-transcript-input').fill(transcript);
+  await page.getByTestId('debug-transcript-submit').click();
+}
+
+test.describe('Phase 1 E2E: Bol-Khata voice flows at 360px viewport', () => {
+  test('E2E 1: Credit speak, read-back, yes, balance updates, stamp animation, undo works', async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(msg.text());
+    });
+    page.on('response', (res) => {
+      if (res.status() >= 400) errors.push(`HTTP ${res.status()} ${res.url()}`);
+    });
+
+    await completeOnboardingWithDemo(page);
+
+    await expect(page.getByTestId('customer-row-Sharma ji')).toContainText('₹500');
+
+    await speakViaDebug(page, 'Sharma ji ke 350 udhaar likho');
+    await expect(page.getByTestId('confirm-sheet')).toBeVisible();
+    await expect(page.getByTestId('confirm-sheet')).toContainText('Sharma ji');
+    await expect(page.getByTestId('confirm-sheet')).toContainText('₹350');
+
+    await page.getByTestId('confirm-haan').click();
+    await expect(page.getByTestId('undo-banner')).toBeVisible();
+    await expect(page.getByTestId('likh-liya-stamp')).toBeVisible();
+    await expect(page.getByTestId('customer-row-Sharma ji')).toContainText('₹850');
+
+    await page.getByTestId('undo-button').click();
+    await expect(page.getByTestId('customer-row-Sharma ji')).toContainText('₹500');
+    expect(errors).toEqual([]);
+  });
+
+  test('E2E 2: Payment with UPI and Paisa aa gaya follow-up', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await completeOnboardingWithDemo(page);
+    await expect(page.getByTestId('customer-row-Verma ji')).toContainText('₹150');
+
+    await speakViaDebug(page, 'Verma ji ne 150 UPI se bheje');
+    await expect(page.getByTestId('confirm-sheet')).toContainText('Verma ji');
+    await page.getByTestId('confirm-haan').click();
+
+    // Expect UPI verification follow-up
+    await expect(page.getByTestId('confirm-sheet')).toBeVisible();
+    await expect(page.getByTestId('confirm-sheet')).toContainText('पैसा आ गया?');
+    await page.getByTestId('confirm-haan').click();
+
+    await expect(page.getByTestId('confirm-sheet')).toBeHidden();
+    await expect(page.getByTestId('customer-row-Verma ji')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('E2E 3: Credit warning for Gupta ji and correction mid-confirmation', async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await completeOnboardingWithDemo(page);
+    await expect(page.getByTestId('customer-row-Gupta ji')).toContainText('₹300');
+
+    await speakViaDebug(page, 'Gupta ji ke 200 udhaar');
+    await expect(page.getByTestId('confirm-sheet')).toContainText('पहले से बाकी है');
+
+    // Mid-confirmation correction: "nahi 300"
+    await page.getByTestId('confirm-debug-reply').click();
+    await page.getByTestId('debug-transcript-input').fill('nahi 300');
+    await page.getByTestId('debug-transcript-submit').click();
+
+    await expect(page.getByTestId('confirm-sheet')).toContainText('₹300');
+    await page.getByTestId('confirm-haan').click();
+    await expect(page.getByTestId('customer-row-Gupta ji')).toContainText('₹600');
+    expect(errors).toEqual([]);
+  });
+});

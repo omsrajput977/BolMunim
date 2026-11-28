@@ -23,3 +23,18 @@ This document records implementation choices made where the specification allows
 
 6. **Festival Calendar (`src/data/festivals.json`)**
    - // TODO: Verify all festival dates against an official Hindu/Islamic/regional lunisolar calendar for the active year before relying on automated date triggers (Section 9.5 H9, Section 19).
+
+## Phase 1: Voice Pipeline, Normaliser, Resolver & Bol-Khata
+
+7. **Devanagari-to-Roman Phonetic Equivalence (`src/nlu/normaliser.ts`)**
+   - Added a deterministic Devanagari transliterator + vowel/consonant phonetic key generator so live browser `SpeechRecognition` (`hi-IN`) transcripts in Devanagari (e.g. `"शर्मा जी के ३५० उधार"`) resolve identically through `RuleParser` and `EntityResolver` without requiring an LLM round-trip.
+
+8. **Fuzzy Matching Blend (`src/nlu/resolver.ts`)**
+   - Blended phonetic Jaro-Winkler (`0.55`), stripped raw Jaro-Winkler (`0.30`), and Levenshtein similarity (`0.15`) so phonetic variants like `"Sarma ji"` cleanly resolve to `"Sharma ji"` (>= 0.85) while close pairs (`"Sarda ji"` against `"Sharma ji"` and `"Sharda ji"`) stay within `0.1` and trigger disambiguation.
+
+9. **Simulated Voice Input Inside Confirmation (`ConfirmSheet` & Header Long-Press)**
+   - In addition to long-pressing the shop name and Settings > Developer, included a subtle `"Maine yeh bola"` link inside the confirmation bottom sheet (`z-[60]`) so mid-confirmation spoken corrections (`"nahi 300"`) can be exercised seamlessly on devices without a microphone and in E2E tests.
+
+10. **Today's Seeded Entries Relative to `referenceDate` (`src/data/seed.ts`)**
+    - Today's (`daysAgo === 0`) seeded sales are distributed strictly in the past between midnight IST and `referenceDate` so newly recorded voice entries always appear chronologically at the top of Today's ledger regardless of time of day.
+

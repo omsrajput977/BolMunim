@@ -1,18 +1,343 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { ulid } from 'ulid';
 import { getDb } from '@/db/schema';
-import { t } from '@/i18n';
+import { putWithOutbox } from '@/db/outbox';
+import { clearAllDatabaseData, seedDatabase } from '@/data/seed';
+import type { Lang } from '@/db/types';
+import { SUPPORTED_LANGS, t } from '@/i18n';
+import { useVoice } from '@/ui/VoiceContext';
 
 export default function SettingsPage() {
   const db = getDb();
+  const { setDebugOpen } = useVoice();
+
   const shops = useLiveQuery(() => db.shops.toArray(), [], []);
-  const lang = shops[0]?.language ?? 'hi';
+  const profiles = useLiveQuery(() => db.profiles.toArray(), [], []);
+  const voiceLogs = useLiveQuery(
+    () => db.voiceLogs.orderBy('at').reverse().limit(20).toArray(),
+    [],
+    []
+  );
+
+  const shop = shops[0];
+  const lang: Lang = shop?.language ?? 'hi';
+
+  const [health, setHealth] = useState<{ llm: boolean; sttFile: boolean; supabase: boolean }>({
+    llm: false,
+    sttFile: false,
+    supabase: false,
+  });
+  const [newHelperName, setNewHelperName] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useEffect(() => {
+    fetch('/api/health')
+      .then((r) => r.json())
+      .then((json) => {
+        if (json?.ok && json.data) setHealth(json.data);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  if (!shop) return null;
+
+  const updateShop = async (patch: Partial<typeof shop>) => {
+    await putWithOutbox(db, 'shops', {
+      ...shop,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const updateSettings = async (patch: Partial<typeof shop.settings>) => {
+    await updateShop({
+      settings: {
+        ...shop.settings,
+        ...patch,
+      },
+    });
+  };
+
+  const handleExportJson = async () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      shops: await db.shops.toArray(),
+      customers: await db.customers.toArray(),
+      items: await db.items.toArray(),
+      ledgerEntries: await db.ledgerEntries.toArray(),
+      stockMovements: await db.stockMovements.toArray(),
+      customerOrders: await db.customerOrders.toArray(),
+      suppliers: await db.suppliers.toArray(),
+      supplierOrders: await db.supplierOrders.toArray(),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `bolmunim-export-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportCsv = async () => {
+    const entries = await db.ledgerEntries.toArray();
+    const header = 'id,groupId,type,amountPaise,mode,customerId,category,at,enteredBy,reversedBy\n';
+    const rows = entries
+      .map((e) =>
+        [
+          e.id,
+          e.groupId,
+          e.type,
+          e.amountPaise,
+          e.mode ?? '',
+          e.customerId ?? '',
+          e.category ?? '',
+          e.at,
+          e.enteredBy,
+          e.reversedBy ?? '',
+        ].join(',')
+      )
+      .join('\n');
+    const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `bolmunim-ledger-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleAddHelper = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newHelperName.trim();
+    if (!name) return;
+    const now = new Date().toISOString();
+    const helperId = ulid();
+    await putWithOutbox(db, 'helpers', {
+      id: helperId,
+      name,
+      active: true,
+      updatedAt: now,
+    });
+    await putWithOutbox(db, 'profiles', {
+      id: ulid(),
+      name,
+      role: 'helper',
+      updatedAt: now,
+    });
+    setNewHelperName('');
+  };
+
   return (
-    <div className="p-4">
-      <h2 className="text-[28px] font-bold">{t(lang, 'nav.settings')}</h2>
-      <p className="mt-2 text-ink/80">{t(lang, 'common.basic_mode')}</p>
+    <div className="p-4 space-y-6">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-[28px] font-bold">{t(lang, 'nav.settings')}</h2>
+        {!health.llm && (
+          <span className="px-2.5 py-1 rounded-bahi bg-amber-50 border border-warn/40 text-warn text-xs font-bold">
+            {t(lang, 'common.basic_mode')}
+          </span>
+        )}
+      </div>
+
+      <section className="space-y-2">
+        <h3 className="text-[22px] font-bold">{t(lang, 'onboarding.choose_lang')}</h3>
+        <div className="grid grid-cols-2 gap-2">
+          {SUPPORTED_LANGS.map((l) => (
+            <button
+              key={l.code}
+              type="button"
+              onClick={() => updateShop({ language: l.code })}
+              className={`min-h-[56px] px-3 rounded-bahi border-2 font-bold text-left ${
+                shop.language === l.code
+                  ? 'border-ink bg-ink text-paper'
+                  : 'border-rule bg-white text-ink'
+              }`}
+            >
+              {l.nativeName}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section className="p-4 rounded-bahi border border-rule bg-white space-y-4">
+        <label className="block">
+          <span className="font-bold block mb-1">
+            Voice speed ({shop.settings.voiceRate.toFixed(1)}x)
+          </span>
+          <input
+            type="range"
+            min="0.6"
+            max="1.3"
+            step="0.1"
+            value={shop.settings.voiceRate}
+            onChange={(e) => updateSettings({ voiceRate: Number(e.target.value) })}
+            className="w-full"
+          />
+        </label>
+
+        <label className="flex items-center justify-between gap-3 cursor-pointer">
+          <div>
+            <div className="font-bold">Fast mode (&le; ₹500)</div>
+            <div className="text-sm text-ink/75">
+              Skip confirm for small exact matches; keep 10s Undo
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={shop.settings.fastMode}
+            onChange={(e) => updateSettings({ fastMode: e.target.checked })}
+            className="w-6 h-6 accent-bahi-red"
+          />
+        </label>
+
+        <label className="flex items-center justify-between gap-3 cursor-pointer">
+          <div>
+            <div className="font-bold">Native script digits</div>
+            <div className="text-sm text-ink/75">Show numerals in active regional script</div>
+          </div>
+          <input
+            type="checkbox"
+            checked={Boolean(shop.settings.nativeDigits)}
+            onChange={(e) => updateSettings({ nativeDigits: e.target.checked })}
+            className="w-6 h-6 accent-bahi-red"
+          />
+        </label>
+      </section>
+
+      <section className="p-4 rounded-bahi border border-rule bg-white space-y-3">
+        <h3 className="text-[22px] font-bold">Shop details</h3>
+        <label className="block">
+          <span className="text-sm font-bold">Shop name</span>
+          <input
+            type="text"
+            value={shop.name}
+            onChange={(e) => updateShop({ name: e.target.value })}
+            className="w-full min-h-[48px] px-3 mt-1 rounded-bahi border border-rule"
+          />
+        </label>
+        <label className="block">
+          <span className="text-sm font-bold">UPI ID</span>
+          <input
+            type="text"
+            value={shop.upiId ?? ''}
+            onChange={(e) => updateShop({ upiId: e.target.value })}
+            className="w-full min-h-[48px] px-3 mt-1 rounded-bahi border border-rule"
+          />
+        </label>
+        <label className="block">
+          <span className="text-sm font-bold">GSTIN (optional)</span>
+          <input
+            type="text"
+            value={shop.gstin ?? ''}
+            onChange={(e) => updateShop({ gstin: e.target.value })}
+            className="w-full min-h-[48px] px-3 mt-1 rounded-bahi border border-rule"
+          />
+        </label>
+      </section>
+
+      <section className="p-4 rounded-bahi border border-rule bg-white space-y-3">
+        <h3 className="text-[22px] font-bold">Counter profiles ({profiles.length})</h3>
+        <ul className="space-y-1 text-base">
+          {profiles.map((p) => (
+            <li key={p.id}>
+              {p.name} ({p.role})
+            </li>
+          ))}
+        </ul>
+        <form onSubmit={handleAddHelper} className="flex gap-2">
+          <input
+            type="text"
+            value={newHelperName}
+            onChange={(e) => setNewHelperName(e.target.value)}
+            placeholder="Helper name"
+            className="flex-1 min-h-[48px] px-3 rounded-bahi border border-rule"
+          />
+          <button
+            type="submit"
+            className="min-h-[48px] px-4 rounded-bahi bg-ink text-paper font-bold"
+          >
+            Add
+          </button>
+        </form>
+      </section>
+
+      <section className="p-4 rounded-bahi border border-rule bg-white space-y-2">
+        <h3 className="text-[22px] font-bold">Developer</h3>
+        <button
+          type="button"
+          data-testid="settings-open-debug"
+          onClick={() => setDebugOpen(true)}
+          className="w-full min-h-[56px] rounded-bahi bg-ink text-paper font-bold"
+        >
+          Open &ldquo;Maine yeh bola&rdquo; debug box
+        </button>
+      </section>
+
+      <section className="p-4 rounded-bahi border border-rule bg-white space-y-3">
+        <h3 className="text-[22px] font-bold">My data</h3>
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={handleExportJson}
+            className="min-h-[56px] rounded-bahi border-2 border-ink font-bold"
+          >
+            Export JSON
+          </button>
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="min-h-[56px] rounded-bahi border-2 border-ink font-bold"
+          >
+            Export CSV
+          </button>
+        </div>
+        <button
+          type="button"
+          onClick={() => seedDatabase(db, new Date())}
+          className="w-full min-h-[56px] rounded-bahi border border-rule font-bold"
+        >
+          Reset &amp; Load Demo Data
+        </button>
+        {!confirmDelete ? (
+          <button
+            type="button"
+            onClick={() => setConfirmDelete(true)}
+            className="w-full min-h-[56px] rounded-bahi border-2 border-bad text-bad font-bold"
+          >
+            Delete all data
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={async () => {
+              await clearAllDatabaseData(db);
+              setConfirmDelete(false);
+            }}
+            className="w-full min-h-[56px] rounded-bahi bg-bad text-paper font-bold"
+          >
+            Confirm Delete All Local Data
+          </button>
+        )}
+      </section>
+
+      <section className="space-y-2">
+        <h3 className="text-[22px] font-bold">Voice log ({voiceLogs.length})</h3>
+        <div className="divide-y divide-rule border-t border-rule">
+          {voiceLogs.map((log) => (
+            <div key={log.id} className="py-2 text-sm">
+              <div className="font-bold">&ldquo;{log.transcript}&rdquo;</div>
+              <div className="text-ink/75">
+                {log.outcome} · {log.parsed.intents[0]?.type} · conf {log.confidence}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }
