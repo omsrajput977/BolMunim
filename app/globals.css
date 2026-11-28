@@ -1,0 +1,126 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bahi-red: #8C1C2B;
+  --ink: #1B2340;
+  --paper: #FAFBF7;
+  --rule: #D5E0EE;
+  --marigold: #D9A21B;
+  --ok: #1F7A4D;
+  --warn: #9A5B00;
+  --bad: #C62828;
+
+  --font-mukta: 'Mukta', system-ui, -apple-system, sans-serif;
+  --font-tamil: 'Noto Sans Tamil', sans-serif;
+  --font-kannada: 'Noto Sans Kannada', sans-serif;
+}
+
+html,
+body {
+  background-color: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-mukta), var(--font-tamil), var(--font-kannada), system-ui, sans-serif;
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior-y: contain;
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+.ruled-paper {
+  background-color: var(--paper);
+  background-image: linear-gradient(to bottom, transparent calc(100% - 1px), var(--rule) calc(100% - 1px));
+  background-size: 100% 64px;
+}
+
+.ruled-row {
+  border-bottom: 1px solid var(--rule);
+}
+
+.stitch-divider {
+  border-top: 2px dashed var(--marigold);
+}
+
+/* Focus visibility for outdoor readability and accessibility */
+:focus-visible {
+  outline: 3px solid var(--marigold);
+  outline-offset: 2px;
+}
+
+/* Listening waveform: max 8 bars, CSS-only, paused when document hidden */
+@keyframes wavePulse {
+  0%, 100% {
+    transform: scaleY(0.3);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.waveform-bar {
+  animation: wavePulse 0.75s ease-in-out infinite;
+  transform-origin: center;
+}
+
+html.tab-hidden .waveform-bar {
+  animation-play-state: paused;
+}
+
+/* Memorable write-in moment on save: left-to-right stroke (400ms) + stamp land */
+@keyframes writeInRow {
+  0% {
+    opacity: 0;
+    clip-path: inset(0 100% 0 0);
+  }
+  100% {
+    opacity: 1;
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes stampLand {
+  0% {
+    opacity: 0;
+    transform: scale(1.7) rotate(-14deg);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(0.95) rotate(-8deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-8deg);
+  }
+}
+
+.animate-write-in {
+  animation: writeInRow 400ms ease-out forwards;
+}
+
+.animate-stamp-land {
+  animation: stampLand 320ms ease-out 180ms both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .waveform-bar,
+  .animate-write-in,
+  .animate-stamp-land {
+    animation: none !important;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff;
+    color: #000000;
+  }
+}

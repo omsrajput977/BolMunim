@@ -1,0 +1,40 @@
+{
+  "items": {
+    "atta": ["aata", "flour", "wheat flour", "gehun ka atta", "chakki atta", "आटा", "गव्हाचे पीठ", "கோதுமை மாவு", "ಗೋಧಿ ಹಿಟ್ಟು"],
+    "chawal": ["rice", "chaawal", "basmati", "arisi", "akki", "tandul", "चावल", "அரிசி", "ಅಕ್ಕಿ", "तांदूळ"],
+    "cheeni": ["sugar", "chini", "shakkar", "sakhar", "sakkarai", "sakkare", "चीनी", "शक्कर", "साखर", "சர்க்கரை", "ಸಕ್ಕರೆ"],
+    "tel": ["oil", "cooking oil", "mustard oil", "refined oil", "sarson ka tel", "ennai", "enne", "तेल", "எண்ணெய்", "ಎಣ್ಣೆ"],
+    "namak": ["salt", "tata salt", "uppu", "meeth", "नमक", "मीठ", "உப்பு", "ಉಪ್ಪು"],
+    "maggi": ["maggie", "noodles", "maggi noodles", "मैगी"],
+    "surf excel": ["surf", "detergent", "washing powder", "surfexcel", "सर्फ एक्सेल"],
+    "parle-g": ["parleg", "parle g", "parle", "biscuit", "पारले जी"],
+    "chai patti": ["tea", "chai", "chaha", "tea powder", "patti", "चाय पत्ती", "चहा पुडा"],
+    "toor dal": ["dal", "arhar dal", "tuar dal", "tur dal", "तूर दाल", "दाल"],
+    "doodh": ["milk", "dudh", "paal", "halu", "doodh packet", "दूध"],
+    "dahi": ["curd", "yogurt", "दही"],
+    "bread": ["double roti", "pav", "ब्रेड"],
+    "haldi": ["turmeric", "haldi powder", "हल्दी"],
+    "agarbatti": ["incense", "incense sticks", "अगरबत्ती"],
+    "lux sabun": ["lux", "sabun", "soap", "लक्स साबुन", "साबुन"],
+    "good day biscuit": ["good day", "goodday", "गुड डे"],
+    "dabur amla hair oil": ["amla oil", "hair oil", "dabur amla"],
+    "mango pickle jar": ["achar", "pickle", "aam ka achar", "mango pickle"]
+  },
+  "units": {
+    "kg": ["kg", "kilo", "kilogram", "kilograms", "किलो", "கிலோ", "ಕೆಜಿ"],
+    "g": ["g", "gm", "gram", "grams", "ग्राम", "ग्रॅम"],
+    "l": ["l", "ltr", "litre", "liter", "litres", "liters", "लीटर", "लिटर", "லிட்டர்", "ಲೀಟರ್"],
+    "ml": ["ml", "millilitre", "milliliter", "मिली"],
+    "packet": ["packet", "pkt", "packets", "puda", "पाकेट", "पैकेट", "पुडा", "பாக்கெட்", "ಪ್ಯಾಕೆಟ್"],
+    "pcs": ["pcs", "pc", "piece", "pieces", "nag", "pice", "पीस", "नग"],
+    "bag": ["bag", "bags", "bora", "bori", "katta", "बोरी", "कट्टा"],
+    "dozen": ["dozen", "darjan", "darzan", "दर्जन"],
+    "box": ["box", "dabba", "peti", "डिब्बा", "पेटी"]
+  },
+  "expenseCategories": {
+    "electricity": ["bijli", "electricity", "light bill", "power bill", "बिजली"],
+    "rent": ["kiraya", "rent", "dukaan kiraya", "भाड़ा", "किराया"],
+    "salary": ["tankhwah", "salary", "pagar", "vetan", "तनख्वाह", "पगार"],
+    "transport": ["gaadi", "transport", "bhada", "auto", "tempo", "rickshaw", "गाड़ी", "भाड़ा"]
+  }
+}

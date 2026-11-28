@@ -1,0 +1,122 @@
+{
+  "_todo": "TODO: Dates must be verified against an official regional/lunisolar calendar before automated use (Section 9.5 H9, Section 19). Do not treat provisional placeholder dates as authoritative.",
+  "festivals": [
+    {
+      "id": "makar_sankranti_pongal",
+      "name": "Makar Sankranti / Pongal",
+      "verified": false,
+      "provisionalMonthDay": "01-14",
+      "todo": "Verify exact Pongal / Makar Sankranti date against official calendar for current year",
+      "categories": ["rice", "jaggery", "ghee", "oil", "sesame", "pulses"],
+      "suggestedItems": ["Chawal", "Tel", "Cheeni", "Toor dal"],
+      "sampleNudge": {
+        "hi": "सक्रांति के लिए चावल, तिल, तेल और दाल स्टॉक में हैं।",
+        "en": "Rice, oil and dal are in stock for Sankranti / Pongal."
+      }
+    },
+    {
+      "id": "holi",
+      "name": "Holi",
+      "verified": false,
+      "provisionalMonthDay": null,
+      "todo": "Verify lunar Purnima date for Holi against official calendar for current year",
+      "categories": ["oil", "flour", "sugar", "snacks", "beverages"],
+      "suggestedItems": ["Tel", "Cheeni", "Atta", "Dahi"],
+      "sampleNudge": {
+        "hi": "होली के लिए तेल, आटा, चीनी और दही स्टॉक में हैं।",
+        "en": "Oil, atta, sugar and curd are in stock for Holi."
+      }
+    },
+    {
+      "id": "eid_ul_fitr",
+      "name": "Eid-ul-Fitr",
+      "verified": false,
+      "provisionalMonthDay": null,
+      "todo": "Verify crescent/lunar date for Eid-ul-Fitr against official calendar for current year",
+      "categories": ["vermicelli", "sugar", "milk", "dry fruits", "ghee", "oil"],
+      "suggestedItems": ["Doodh", "Cheeni", "Chawal", "Tel"],
+      "sampleNudge": {
+        "hi": "ईद के लिए दूध, चीनी, चावल और तेल स्टॉक में हैं।",
+        "en": "Milk, sugar, rice and oil are ready in stock for Eid."
+      }
+    },
+    {
+      "id": "raksha_bandhan",
+      "name": "Raksha Bandhan",
+      "verified": false,
+      "provisionalMonthDay": null,
+      "todo": "Verify Shravan Purnima date for Raksha Bandhan against official calendar for current year",
+      "categories": ["sweets", "biscuits", "chocolates", "dry fruits", "tea"],
+      "suggestedItems": ["Good Day biscuit", "Parle-G", "Chai patti", "Cheeni"],
+      "sampleNudge": {
+        "hi": "राखी के लिए बिस्कुट, चाय पत्ती और चीनी स्टॉक में हैं।",
+        "en": "Biscuits, tea and sugar are in stock for Raksha Bandhan."
+      }
+    },
+    {
+      "id": "onam",
+      "name": "Onam",
+      "verified": false,
+      "provisionalMonthDay": null,
+      "todo": "Verify Thiruvonam date for Onam against official Kerala calendar for current year",
+      "categories": ["rice", "oil", "spices", "pulses", "curd"],
+      "suggestedItems": ["Chawal", "Tel", "Toor dal", "Dahi"],
+      "sampleNudge": {
+        "hi": "ओणम के लिए चावल, तेल और दाल स्टॉक में हैं।",
+        "en": "Rice, oil and dal are in stock for Onam."
+      }
+    },
+    {
+      "id": "ganesh_chaturthi",
+      "name": "Ganesh Chaturthi",
+      "verified": false,
+      "provisionalMonthDay": null,
+      "todo": "Verify Bhadrapada Shukla Chaturthi date against official calendar for current year",
+      "categories": ["sweets", "flour", "sugar", "incense", "oil"],
+      "suggestedItems": ["Agarbatti", "Cheeni", "Atta", "Tel"],
+      "sampleNudge": {
+        "hi": "गणेश चतुर्थी के लिए अगरबत्ती, चीनी, आटा और तेल उपलब्ध हैं।",
+        "en": "Agarbatti, sugar, atta and oil are available for Ganesh Chaturthi."
+      }
+    },
+    {
+      "id": "navratri",
+      "name": "Navratri",
+      "verified": false,
+      "provisionalMonthDay": null,
+      "todo": "Verify Ashwin Shukla Pratipada date for Navratri against official calendar for current year",
+      "categories": ["incense", "oil", "milk", "curd", "salt", "spices"],
+      "suggestedItems": ["Agarbatti", "Doodh", "Dahi", "Haldi"],
+      "sampleNudge": {
+        "hi": "नवरात्रि के लिए अगरबत्ती, दूध, दही और हल्दी स्टॉक में हैं।",
+        "en": "Agarbatti, milk, curd and spices are in stock for Navratri."
+      }
+    },
+    {
+      "id": "dhanteras",
+      "name": "Dhanteras",
+      "verified": false,
+      "provisionalMonthDay": null,
+      "todo": "Verify Kartik Krishna Trayodashi date for Dhanteras against official calendar for current year",
+      "categories": ["incense", "oil", "sweets", "cleaning"],
+      "suggestedItems": ["Agarbatti", "Tel", "Surf Excel", "Lux sabun"],
+      "sampleNudge": {
+        "hi": "धनतेरस की सफाई और पूजा के लिए सर्फ, साबुन, तेल और अगरबत्ती तैयार हैं।",
+        "en": "Cleaning and puja essentials are in stock for Dhanteras."
+      }
+    },
+    {
+      "id": "diwali",
+      "name": "Diwali",
+      "verified": false,
+      "provisionalMonthDay": null,
+      "todo": "Verify Kartik Amavasya date for Diwali against official calendar for current year",
+      "categories": ["sweets", "dry fruits", "oil", "atta", "sugar", "incense"],
+      "suggestedItems": ["Atta", "Tel", "Cheeni", "Agarbatti"],
+      "sampleNudge": {
+        "hi": "दिवाली के लिए आटा, तेल, चीनी और अगरबत्ती स्टॉक में हैं।",
+        "en": "Atta, oil, sugar and agarbatti are in stock for Diwali."
+      }
+    }
+  ]
+}
