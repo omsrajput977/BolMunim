@@ -5,6 +5,8 @@ import type { ParseResult } from '@/db/types';
 import type { LlmParseRequest, LlmProvider } from '@/voice/types';
 import { normalizeParsedResultSlots, ParseResultSchema } from './schema';
 import { parseWithRules } from './ruleParser';
+import type Anthropic from '@anthropic-ai/sdk';
+import { callAnthropicParse, createAnthropicClient } from './anthropicParser';
 
 export const ParseRequestBodySchema = z.object({
   transcript: z.string().min(1).max(600),
@@ -42,6 +44,7 @@ function extractJsonBlock(raw: string): string {
   return trimmed;
 }
 
+/** OpenAI and Gemini over plain HTTP; Anthropic goes through anthropicParser.ts (official SDK). */
 async function callUpstreamLlm(
   providerName: string,
   apiKey: string,
@@ -101,28 +104,7 @@ async function callUpstreamLlm(
     return json.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
   }
 
-  // Default: Anthropic
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    signal,
-    headers: {
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: model || 'claude-3-5-haiku-latest',
-      max_tokens: 600,
-      temperature: 0,
-      system: systemPrompt,
-      messages: [{ role: 'user', content: userPayload }],
-    }),
-  });
-  if (!res.ok) throw new Error(`Anthropic HTTP ${res.status}`);
-  const json = (await res.json()) as {
-    content?: { text?: string }[];
-  };
-  return json.content?.[0]?.text ?? '';
+  throw new Error(`Unknown LLM_PROVIDER ${providerName}`);
 }
 
 export class ServerLlmProvider implements LlmProvider {
@@ -130,14 +112,31 @@ export class ServerLlmProvider implements LlmProvider {
   private readonly apiKey: string;
   private readonly model: string;
 
+  private anthropicClient: Anthropic | null;
+
   constructor(
     provider = process.env.LLM_PROVIDER || 'anthropic',
     apiKey = process.env.LLM_API_KEY || '',
-    model = process.env.LLM_MODEL || ''
+    model = process.env.LLM_MODEL || '',
+    options: { anthropicClient?: Anthropic } = {}
   ) {
-    this.name = provider;
+    this.name = provider.trim().toLowerCase() || 'anthropic';
     this.apiKey = apiKey.trim();
     this.model = model.trim();
+    this.anthropicClient = options.anthropicClient ?? null;
+  }
+
+  private async callModel(systemPrompt: string, userPayload: string): Promise<string> {
+    if (this.name === 'anthropic') {
+      this.anthropicClient ??= createAnthropicClient(this.apiKey);
+      return callAnthropicParse({
+        client: this.anthropicClient,
+        model: this.model,
+        systemPrompt,
+        userPayload,
+      });
+    }
+    return callUpstreamLlm(this.name, this.apiKey, this.model, systemPrompt, userPayload);
   }
 
   isConfigured(): boolean {
@@ -170,13 +169,7 @@ export class ServerLlmProvider implements LlmProvider {
     // Try up to 2 times (retry once on Zod schema failure per Section 7.3)
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const raw = await callUpstreamLlm(
-          this.name,
-          this.apiKey,
-          this.model,
-          systemPrompt,
-          userPayload
-        );
+        const raw = await this.callModel(systemPrompt, userPayload);
         const parsedJson = JSON.parse(extractJsonBlock(raw));
         const validated = ParseResultSchema.parse(parsedJson);
         return normalizeParsedResultSlots(validated) as ParseResult;

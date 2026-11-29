@@ -13,6 +13,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
     "@fontsource/mukta": "^5.2.5",
     "@fontsource/noto-sans-kannada": "^5.2.5",
     "@fontsource/noto-sans-tamil": "^5.2.5",
