@@ -7,7 +7,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { getDb } from '@/db/schema';
 import type { Lang, Shop } from '@/db/types';
 import { seedDatabase } from '@/data/seed';
-import { SUPPORTED_LANGS, t } from '@/i18n';
+import { SUPPORTED_LANGS, isLanguageLoaded, loadAllLanguages, loadLanguage, t } from '@/i18n';
 import { ulid } from 'ulid';
 import { VoiceProvider, useVoice } from './VoiceContext';
 import { VoiceOverlays } from './VoiceOverlays';
@@ -63,10 +63,20 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   const micPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const micLongPressed = useRef(false);
 
+  // Render only once the active language is loaded; fetch the rest in the
+  // background for customer-language messages (reminders, statements).
+  const [, setLangReady] = useState(0);
   useEffect(() => {
-    if (shop?.language) {
-      document.documentElement.lang = shop.language;
-    }
+    if (!shop?.language) return;
+    document.documentElement.lang = shop.language;
+    let live = true;
+    loadLanguage(shop.language)
+      .then(() => live && setLangReady((n) => n + 1))
+      .then(() => loadAllLanguages())
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
   }, [shop?.language]);
 
   const handleOnboardingSubmit = async (e: React.FormEvent) => {
@@ -123,7 +133,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     }
   };
 
-  if (shops === undefined) {
+  if (shops === undefined || (shop && !isLanguageLoaded(shop.language))) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-paper text-ink p-6">
         <p className="text-lg font-medium">{t('hi', 'common.loading')}</p>
@@ -152,7 +162,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
                   key={item.code}
                   type="button"
                   data-testid={`onboarding-lang-${item.code}`}
-                  onClick={() => setOnboardingLang(item.code)}
+                  onClick={() => loadLanguage(item.code).then(() => setOnboardingLang(item.code))}
                   className={`min-h-[56px] px-3 rounded-bahi border-2 text-left font-bold transition-colors ${
                     onboardingLang === item.code
                       ? 'border-ink bg-ink text-paper'

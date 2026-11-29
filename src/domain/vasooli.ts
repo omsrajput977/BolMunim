@@ -15,7 +15,7 @@ import {
   type TrustScoreResult,
 } from './ledger';
 import { formatLocalDate, formatRupeesNumber } from '@/i18n/format';
-import { t } from '@/i18n';
+import { loadLanguages, t } from '@/i18n';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -311,6 +311,8 @@ export async function generateReminderDrafts(
   const nowIso = nowDate.toISOString();
   const shop = (await db.shops.toArray())[0];
   if (!shop) return { drafts: [], quietHoursActive: false };
+  // Reminders go out in each customer's own language.
+  await loadLanguages((await db.customers.toArray()).map((c) => c.language ?? 'hi'));
 
   const [customers, entries, reminders] = await Promise.all([
     db.customers.toArray(),

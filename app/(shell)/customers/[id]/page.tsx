@@ -18,7 +18,7 @@ import {
   formatPaise,
   formatPhoneGrouped,
 } from '@/i18n/format';
-import { SUPPORTED_LANGS, t } from '@/i18n';
+import { SUPPORTED_LANGS, loadLanguage, t } from '@/i18n';
 import { entrySubtitle, entryTitle, entryTypeLabel } from '@/i18n/labels';
 import { TrustBadge } from '@/ui/TrustBadge';
 import { CheckCircleIcon } from '@/ui/Icons';
@@ -47,14 +47,16 @@ export default function CustomerDetailPage() {
 
   useEffect(() => {
     if (searchParams.get('statement') === '1' && customer && shop && !statementText) {
-      setStatementText(
-        buildCustomerStatementText({
-          shopName: shop.name,
-          customer,
-          entries,
-          lang: customer.language,
-          upiId: shop.upiId,
-        })
+      loadLanguage(customer.language).then(() =>
+        setStatementText(
+          buildCustomerStatementText({
+            shopName: shop.name,
+            customer,
+            entries,
+            lang: customer.language,
+            upiId: shop.upiId,
+          })
+        )
       );
     }
   }, [customer, entries, searchParams, shop, statementText]);
@@ -108,7 +110,8 @@ export default function CustomerDetailPage() {
     SUPPORTED_LANGS.find((l) => l.code === customer.language)?.nativeName ??
     customer.language;
 
-  const handleOpenStatement = () => {
+  const handleOpenStatement = async () => {
+    await loadLanguage(customer.language);
     const txt = buildCustomerStatementText({
       shopName: shop?.name ?? 'BolMunim',
       customer,

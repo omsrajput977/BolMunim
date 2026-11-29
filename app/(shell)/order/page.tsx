@@ -21,7 +21,7 @@ import { extractItemLines } from '@/nlu/ruleParser';
 import { normalizeUtterance } from '@/nlu/normaliser';
 import { resolveCustomer } from '@/nlu/resolver';
 import { formatLocalTime, formatPaise } from '@/i18n/format';
-import { t } from '@/i18n';
+import { t, loadAllLanguages } from '@/i18n';
 import { useVoice } from '@/ui/VoiceContext';
 import { AlertIcon } from '@/ui/Icons';
 
@@ -42,6 +42,11 @@ export default function OrderPage() {
   const customers = useLiveQuery(() => db.customers.toArray(), [], []);
   const shopSlug = useLiveQuery(async () => (await db.shops.toArray())[0]?.slug, [], undefined);
   const [publicOrderPath, setPublicOrderPath] = useState('');
+  // Reorder nudges are written in each customer's language; re-render once all are loaded.
+  const [, setAllLangsReady] = useState(false);
+  useEffect(() => {
+    loadAllLanguages().then(() => setAllLangsReady(true)).catch(() => undefined);
+  }, []);
   useEffect(() => {
     if (shopSlug) getPublicOrderPath(db, shopSlug).then(setPublicOrderPath).catch(() => undefined);
   }, [db, shopSlug]);

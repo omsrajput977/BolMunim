@@ -84,7 +84,7 @@ import {
 } from '@/domain/khata';
 import { formatPhoneGrouped } from '@/i18n/format';
 import { numberToWords } from '@/i18n/numberToWords';
-import { SUPPORTED_LANGS, t } from '@/i18n';
+import { SUPPORTED_LANGS, loadLanguage, t } from '@/i18n';
 import { buildDailyBriefing, renderBriefing } from '@/domain/briefing';
 
 export type DialogueStateName =
@@ -530,6 +530,7 @@ export async function processTranscriptTurn(
   // Switch language by voice
   if (primary?.type === 'SWITCH_LANGUAGE') {
     const newLang = (primary.slots.language as Lang) ?? 'hi';
+    await loadLanguage(newLang);
     if (shop) {
       await putWithOutbox(db, 'shops', {
         ...shop,

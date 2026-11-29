@@ -1,19 +1,53 @@
 import type { Lang } from '@/db/types';
 import hi from './hi.json';
-import en from './en.json';
-import ta from './ta.json';
-import kn from './kn.json';
-import mr from './mr.json';
 
 export type I18nDict = typeof hi;
 
-export const DICTIONARIES: Record<Lang, I18nDict> = {
-  hi,
-  en,
-  ta: ta as I18nDict,
-  kn: kn as I18nDict,
-  mr: mr as I18nDict,
+/**
+ * Hindi (the default) ships in the main bundle. English, Tamil, Kannada and
+ * Marathi are separate chunks loaded on demand, so a Hindi shop
+ * on a slow phone does not download three scripts it never shows (spec 10.4:
+ * home route under 200 KB). Call loadLanguage() before rendering a language;
+ * until it arrives t() falls back to Hindi. tests/unit/i18n-coverage keeps
+ * every language complete, so the fallback is only for that loading moment.
+ */
+export const DICTIONARIES: Partial<Record<Lang, I18nDict>> = { hi };
+
+const LOADERS: Record<Exclude<Lang, 'hi'>, () => Promise<{ default: unknown }>> = {
+  en: () => import('./en.json'),
+  ta: () => import('./ta.json'),
+  kn: () => import('./kn.json'),
+  mr: () => import('./mr.json'),
 };
+
+const pending = new Map<Lang, Promise<void>>();
+
+export function isLanguageLoaded(lang: Lang): boolean {
+  return Boolean(DICTIONARIES[lang]);
+}
+
+export function loadLanguage(lang: Lang): Promise<void> {
+  if (DICTIONARIES[lang]) return Promise.resolve();
+  const loader = LOADERS[lang as keyof typeof LOADERS];
+  if (!loader) return Promise.resolve();
+  let p = pending.get(lang);
+  if (!p) {
+    p = loader().then((mod) => {
+      DICTIONARIES[lang] = mod.default as I18nDict;
+    });
+    p.catch(() => pending.delete(lang));
+    pending.set(lang, p);
+  }
+  return p;
+}
+
+export function loadLanguages(langs: Iterable<Lang>): Promise<void> {
+  return Promise.all(Array.from(new Set(langs), (l) => loadLanguage(l))).then(() => undefined);
+}
+
+export function loadAllLanguages(): Promise<void> {
+  return loadLanguages(['hi', 'en', 'ta', 'kn', 'mr']);
+}
 
 export const SUPPORTED_LANGS: { code: Lang; nativeName: string; speechCode: string }[] = [
   { code: 'hi', nativeName: 'हिन्दी', speechCode: 'hi-IN' },

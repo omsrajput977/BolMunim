@@ -11,7 +11,7 @@ import { resolveAndPriceOrderLines } from '@/domain/order';
 import { createInboxStore } from '@/db/inboxStore';
 import { WebSpeechSttProvider } from '@/voice/webSpeechStt';
 import { formatPaise } from '@/i18n/format';
-import { SUPPORTED_LANGS, t } from '@/i18n';
+import { SUPPORTED_LANGS, loadLanguage, t } from '@/i18n';
 import { MicIcon } from '@/ui/Icons';
 
 export default function PublicOrderPage() {
@@ -162,7 +162,7 @@ export default function PublicOrderPage() {
             <button
               key={l.code}
               type="button"
-              onClick={() => setLang(l.code)}
+              onClick={() => loadLanguage(l.code).then(() => setLang(l.code))}
               className={`min-h-[44px] px-3 rounded-bahi border font-bold text-sm shrink-0 ${
                 lang === l.code
                   ? 'bg-ink text-paper border-ink'
