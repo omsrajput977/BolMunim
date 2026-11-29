@@ -976,6 +976,44 @@ function parseSingleClause(
   return null;
 }
 
+// Words that finish a ledger action ("...200 diye", "...90 cash", "...udhaar likho").
+const CLAUSE_END =
+  /\b(?:diye|diya|di|bheje|bheja|jama|mile|mila|udhaar|udhar|likho|likh do|likha|bika|bike|becha|bechi|cash|upi|nikale|nikala|kharcha|advance)$/;
+// Words that start or carry a ledger action on the right-hand side.
+const CLAUSE_ACTION =
+  /\b(?:diye|diya|di|bheje|bheja|jama|mile|mila|udhaar|udhar|baaki|baki|likho|bika|bike|becha|bechi|sale|nikale|nikala|kharcha|bill|advance)\b/;
+
+/**
+ * Splits "A aur B" into two clauses only when A is a finished action and B
+ * carries its own action, e.g. "Sharma ji ne 200 diye aur Verma ji ke 100
+ * udhaar". Item lists joined by "aur" ("2 kilo chawal aur 1 litre tel") stay
+ * one clause because the left side does not end in an action word.
+ */
+export function splitIntoClauses(normalized: string): string[] {
+  const coarse = normalized
+    .split(/\s*(?:,\s*(?:aur|and|phir)\s+|\.\s+|;\s*)/i)
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  const clauses: string[] = [];
+  for (const part of coarse) {
+    const pieces = part.split(/\s+(?:aur|and|phir|fir)\s+/i);
+    let current = pieces[0];
+    for (let i = 1; i < pieces.length; i++) {
+      const left = current.replace(/[,\s]+$/, '');
+      const right = pieces[i];
+      if (CLAUSE_END.test(left) && CLAUSE_ACTION.test(right)) {
+        clauses.push(left);
+        current = right;
+      } else {
+        current = `${current} aur ${right}`;
+      }
+    }
+    clauses.push(current.replace(/[,\s]+$/, ''));
+  }
+  return clauses.filter(Boolean);
+}
+
 /**
  * Deterministic rule parser (fast path + offline fallback).
  */
@@ -996,10 +1034,7 @@ export function parseWithRules(
   }
 
   // Check if utterance has two distinct clauses (e.g. a sale + a credit in one sentence)
-  const splitCandidates = normalized
-    .split(/\s*(?:,\s*(?:aur|and)\s*|\.\s+|\baur\s+(?=[a-z]+\s+(?:ke|ka|ki|ne|ko)\b))/i)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const splitCandidates = splitIntoClauses(normalized);
 
   const intents: Intent[] = [];
   if (splitCandidates.length > 1) {

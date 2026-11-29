@@ -152,6 +152,11 @@ export interface DialogueSnapshot {
   consecutiveErrors: number;
   showQuickEntry: boolean;
   stampAnimationKey: number;
+  /**
+   * Further intents from the same sentence ("Sharma ji ne 200 diye aur Verma ji
+   * ke 100 udhaar"), handled one after another once the current one is done.
+   */
+  queuedIntents?: Intent[];
 }
 
 export function createInitialDialogueSnapshot(): DialogueSnapshot {
@@ -188,6 +193,16 @@ function formatLineSummary(lines: ResolvedLineInput[]): string {
  * Pure-ish orchestrator executing one turn against Dexie and returning updated DialogueSnapshot.
  * Can be run inside React UI OR directly in Vitest without any browser DOM!
  */
+const DEFAULT_SETTINGS: Shop['settings'] = {
+  fastMode: false,
+  highAmountThresholdPaise: 1000000,
+  overdueAfterDays: 7,
+  reminderQuietHours: { from: '21:00', to: '08:00' },
+  maxRemindersPerWeek: 1,
+  voiceRate: 0.9,
+  targetMarginPct: 15,
+};
+
 export async function processTranscriptTurn(
   db: BolMunimDB,
   prev: DialogueSnapshot,
@@ -214,15 +229,7 @@ export async function processTranscriptTurn(
   const shops = await db.shops.toArray();
   const shop: Shop | undefined = shops[0];
   const lang: Lang = shop?.language ?? 'hi';
-  const settings = shop?.settings ?? {
-    fastMode: false,
-    highAmountThresholdPaise: 1000000,
-    overdueAfterDays: 7,
-    reminderQuietHours: { from: '21:00', to: '08:00' },
-    maxRemindersPerWeek: 1,
-    voiceRate: 0.9,
-    targetMarginPct: 15,
-  };
+  const settings = shop?.settings ?? DEFAULT_SETTINGS;
 
   const profiles = await db.profiles.toArray();
   const enteredBy = options.enteredBy ?? profiles[0]?.id ?? 'owner';
@@ -385,17 +392,20 @@ export async function processTranscriptTurn(
       }
       await logVoice('cancelled');
       const reply = t(lang, 'replies.cancelled');
-      return {
+      const cancelled = {
         snapshot: {
           ...prev,
-          state: 'IDLE',
+          state: 'IDLE' as const,
           pending: null,
           lastSpokenText: reply,
-          lastParseResult: parsed,
+          // "nahi" skips only this entry; "cancel" drops the rest of the sentence too.
+          queuedIntents: primary.type === 'CANCEL' ? [] : prev.queuedIntents,
+          lastParseResult: prev.lastParseResult ?? parsed,
         },
         speakText: reply,
         didSave: false,
       };
+      return drainQueuedIntents(db, cancelled, { enteredBy, nowDate, source });
     }
   }
 
@@ -508,6 +518,7 @@ export async function processTranscriptTurn(
         ...prev,
         state: 'IDLE',
         pending: null,
+        queuedIntents: [],
         lastSpokenText: reply,
         lastParseResult: parsed,
       },
@@ -582,21 +593,111 @@ export async function processTranscriptTurn(
     };
   }
 
-  return prepareIntentForDialogue(db, prev, primary, parsed, {
-    shop,
-    lang,
-    settings,
-    customers,
-    items,
-    suppliers,
-    helpers,
-    entries,
+  // A fresh sentence replaces anything still queued from an earlier one.
+  const firstResult = await prepareIntentForDialogue(
+    db,
+    { ...prev, queuedIntents: parsed.intents.slice(1) },
+    primary,
+    parsed,
+    {
+      shop,
+      lang,
+      settings,
+      customers,
+      items,
+      suppliers,
+      helpers,
+      entries,
+      enteredBy,
+      nowDate,
+      source,
+      recentSave: options.recentSave,
+      remainingIntents: parsed.intents.slice(1),
+    }
+  );
+  return drainQueuedIntents(db, firstResult, {
     enteredBy,
     nowDate,
     source,
     recentSave: options.recentSave,
-    remainingIntents: parsed.intents.slice(1),
   });
+}
+
+type TurnResult = Awaited<ReturnType<typeof prepareIntentForDialogue>>;
+
+/**
+ * Runs queued intents from the same sentence once the current one no longer
+ * waits for the owner. Each queued write still gets its own read-back and its
+ * own risk checks (credit warning, duplicate, high amount), so one "haan" can
+ * never save an entry the owner has not heard.
+ */
+async function drainQueuedIntents(
+  db: BolMunimDB,
+  result: TurnResult,
+  opts: {
+    enteredBy?: string;
+    nowDate?: Date;
+    source?: VoiceLog['source'];
+    recentSave?: RecentSaveTracker | null;
+  }
+): Promise<TurnResult> {
+  let res = result;
+  for (let guard = 0; guard < 6; guard++) {
+    const snap = res.snapshot;
+    const queue = snap.queuedIntents ?? [];
+    if (queue.length === 0 || snap.state.startsWith('AWAITING_')) return res;
+    if (snap.state === 'ERROR') {
+      return { ...res, snapshot: { ...snap, queuedIntents: [] } };
+    }
+
+    const [next, ...rest] = queue;
+    const nowDate = opts.nowDate ?? new Date();
+    const shop = (await db.shops.toArray())[0];
+    const profiles = await db.profiles.toArray();
+    const [customers, items, suppliers, helpers, entries] = await Promise.all([
+      db.customers.toArray(),
+      db.items.toArray(),
+      db.suppliers.toArray(),
+      db.helpers.toArray(),
+      db.ledgerEntries.toArray(),
+    ]);
+    const parsed: ParseResult = snap.lastParseResult ?? {
+      transcript: '',
+      language: shop?.language ?? 'hi',
+      confidence: next.confidence,
+      intents: [next],
+    };
+    const nextRes = await prepareIntentForDialogue(
+      db,
+      { ...snap, queuedIntents: rest },
+      next,
+      parsed,
+      {
+        shop,
+        lang: shop?.language ?? 'hi',
+        settings: shop?.settings ?? DEFAULT_SETTINGS,
+        customers,
+        items,
+        suppliers,
+        helpers,
+        entries,
+        enteredBy: opts.enteredBy ?? profiles[0]?.id ?? 'owner',
+        nowDate,
+        source: opts.source ?? 'mic',
+        recentSave: res.recentSave ?? opts.recentSave,
+        remainingIntents: rest,
+      }
+    );
+    res = {
+      ...nextRes,
+      speakText: [res.speakText, nextRes.speakText].filter(Boolean).join(' '),
+      didSave: res.didSave || nextRes.didSave,
+      savedGroupId: nextRes.savedGroupId ?? res.savedGroupId,
+      navigateTo: nextRes.navigateTo ?? res.navigateTo,
+      recentSave: nextRes.recentSave ?? res.recentSave,
+    };
+  }
+  return res;
 }
 
 async function prepareIntentForDialogue(
@@ -1856,7 +1957,7 @@ async function prepareIntentForDialogue(
   };
 }
 
-export async function confirmPendingAction(
+async function confirmPendingActionCore(
   db: BolMunimDB,
   prev: DialogueSnapshot,
   opts: {
@@ -2439,6 +2540,19 @@ export async function confirmPendingAction(
         }
       : undefined,
   };
+}
+
+export async function confirmPendingAction(
+  db: BolMunimDB,
+  prev: DialogueSnapshot,
+  opts: Parameters<typeof confirmPendingActionCore>[2] = {}
+): Promise<TurnResult> {
+  const res = await confirmPendingActionCore(db, prev, opts);
+  return drainQueuedIntents(db, res, {
+    enteredBy: opts.enteredBy,
+    nowDate: opts.nowDate,
+    source: opts.source,
+  });
 }
 
 export async function selectDisambiguationOption(
