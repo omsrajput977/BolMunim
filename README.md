@@ -3,99 +3,292 @@
 [![CI](https://github.com/omsrajput977/BolMunim/actions/workflows/ci.yml/badge.svg)](https://github.com/omsrajput977/BolMunim/actions/workflows/ci.yml)
 
 > **Bolo, aur dukaan ka poora hisaab ho jaye.**
-> A voice-first, offline-first operating system for India's kirana (neighbourhood grocery) stores.
+> A voice-first, offline-first operating system for India's neighbourhood **kirana** stores — running credit (*udhaar*), collections (*vasooli*), stock, customer voice orders, and daily accounts (*hisaab*) from one append-only ledger.
 
-Built for the **India Runs on Voice** hackathon (Small Business track).
+Built for the **India Runs on Voice** hackathon (**Small Business** track).
 
-A kirana owner runs credit, collections, stock, customer orders and daily accounts by speaking in Hindi, Hinglish, Tamil, Kannada, Marathi or English. Every entry is read back before it is saved, can be undone, and lands in one shared ledger on the phone, so one sentence ("Gupta ji ko 2 kilo cheeni udhaar, 90 rupaye") updates credit, stock and purchase history together.
+<p align="center">
+  <img src="docs/images/hero-kirana.jpg" alt="Kirana shopkeeper using BolMunim at the counter beside a traditional red Bahi Khata ledger" width="100%" />
+</p>
 
-## Try it in two minutes
+A kirana owner works standing up for 12+ hours with hands busy weighing goods and handling cash. Typing in Indic scripts is slow and impractical, so BolMunim turns the home screen into a microphone: speak naturally in **Hindi, Hinglish, English, Tamil, Kannada, or Marathi** — see and hear an exact read-back — confirm with *"haan"* or one tap — and one shared ledger updates credit, inventory, and customer history together.
+
+---
+
+## Visual Product Tour (360 px Mobile-First PWA)
+
+All screens below were captured directly from the live BolMunim build at **360 × 780 px** (low-end Android viewport target).
+
+### Voice-to-Ledger Core & Safety Flow
+
+| Khata Home (`/` — Lal Bahi View) | Read-Back Confirmation & Risk Alert | Saved Stamp & 10-Second Undo |
+| :---: | :---: | :---: |
+| <img src="docs/images/screen-khata-home.png" alt="BolMunim Khata Home screen showing today's sales, credit customers with trust badges, and floating microphone button" width="230" /> | <img src="docs/images/screen-voice-confirm.png" alt="BolMunim confirmation bottom sheet showing credit warning, ₹350 amount, and Haan/Nahi actions" width="230" /> | <img src="docs/images/screen-khata-saved-undo.png" alt="BolMunim Home after saving ₹350 credit with updated totals and 10-second Undo banner" width="230" /> |
+| Today's totals, overdue/stock alerts, FIFO customer balances with Trust Badges (`Red / Amber / Green`), and the primary Mic FAB. | Spoken sentence: *"Sharma ji ke 350 udhaar likho"*. Shows overdue alert, big `₹350` readout, confidence (`0.95`), and `Haan / Nahi`. | Ledger updates immediately with stamp feedback and a **10-second reversal Undo** (ledger rows are never deleted). |
+
+### Collections, Inventory, Voice Orders & Financial Passport
+
+| Bol-Vasooli (`/vasooli`) | Bol-Stock (`/stock`) | Bol-Order (`/order`) | Bol-Hisaab (`/hisaab`) | Financial Passport (`/hisaab`) |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="docs/images/screen-vasooli.png" alt="Bol-Vasooli collections metrics and polite WhatsApp reminder preview" width="180" /> | <img src="docs/images/screen-stock.png" alt="Bol-Stock low-stock items, expiry, dead stock tabs, and inventory counts" width="180" /> | <img src="docs/images/screen-order.png" alt="Bol-Order inbox showing customer Marathi voice note parsed into priced line items" width="180" /> | <img src="docs/images/screen-hisaab.png" alt="Bol-Hisaab revenue, gross profit, net profit, and progressive cost capture" width="180" /> | <img src="docs/images/screen-passport.png" alt="Bol-Hisaab Financial Passport modal summarising monthly averages and recovery rate" width="180" /> |
+| Receivables, 7+ day overdue totals, promises, and multi-language WhatsApp previews. | `Kam hai` (low stock), expiry, dead stock, missed demand, and supplier reorders. | Customer voice notes parsed into catalogue-priced bills + shareable QR inbox link. | Revenue vs. gross/net profit, progressive cost capture, and cash/UPI day close. | Printable/PDF summary of shop consistency, sales, expenses, and recovery rate. |
+
+---
+
+## System Architecture
+
+BolMunim is designed around four invariants:
+1. **Offline-first truth:** All business state lives locally in IndexedDB (**Dexie**) inside the browser; the server holds zero required PII when cloud backup is off.
+2. **Integer paise & append-only ledger:** Money is never stored as floating point (`₹350.00` → `35000`). Edits and *Undo* append explicit reversal entries (`reversalOf` / `reversedBy` linked by `groupId`) rather than deleting history.
+3. **LLM understands; templates speak:** Free-form NLU is strictly isolated to `ParseResult` JSON extraction. Every spoken reply and WhatsApp message is rendered deterministically from verified `src/i18n/{hi,en,ta,kn,mr}.json` templates.
+4. **Confirm before write:** Every ledger mutation passes through risk validation and explicit owner confirmation (`AWAITING_CONFIRM`), whereas read queries answer immediately.
+
+### 1. End-to-End Voice & Application Architecture
+
+```mermaid
+flowchart TD
+    User["Shopkeeper / Helper (360px Mobile PWA)"] -->|"Hold/Tap Mic"| STT["WebSpeechSttProvider (hi-IN, en-IN, ta-IN, kn-IN, mr-IN)"]
+    User -->|"Offline Audio Fallback"| OfflineRec["MediaRecorder to PendingVoice Queue (Dexie)"]
+    User -->|"Type Fallback"| DebugInput["Type What I Said / Quick Entry"]
+
+    STT -->|"Live Interim & Final Text"| Norm["Normaliser (Indic Digits, Devanagari-Roman, Number Words)"]
+    DebugInput --> Norm
+    OfflineRec -->|"Online Reconnect"| SttApi["POST /api/stt-file (Whisper or Sarvam)"]
+    SttApi --> Norm
+
+    Norm --> RuleParser["Fast-Path RuleParser (Offline, 46 Intents, Multi-Clause Split)"]
+    RuleParser -->|"Confidence >= 0.85 or Offline"| Resolver["Fuzzy Entity Resolver (Jaro-Winkler + Phonetic + Levenshtein)"]
+    RuleParser -->|"Confidence < 0.85 and Online"| ParseApi["POST /api/parse (Server LLM Proxy)"]
+
+    ParseApi -->|"Anthropic SDK / Gemini / OpenAI + Zod Schema"| Resolver
+    Resolver -->|"Matched / Ambiguous / New Entity"| Dialogue["Dialogue State Machine (Risk Checks, Read-Back, Queue)"]
+
+    Dialogue -->|"Queries Only"| TTS["WebSpeechTtsProvider + Result Card"]
+    Dialogue -->|"Confirmed Ledger Writes"| Modules["5 Domain Modules (Khata, Vasooli, Stock, Order, Hisaab)"]
+    Modules -->|"Append-Only Paise Entries + Outbox"| Dexie[("IndexedDB via Dexie (22 Tables)")]
+    Modules --> TTS
+
+    Dexie -.->|"Opt-In Cloud Sync (x-bolmunim-vault = Backup Code)"| SyncApi["/api/sync/push & /api/sync/pull"]
+    SyncApi -.-> Supabase[("Supabase Postgres (RLS Enabled, Service Role Only)")]
+```
+
+### 2. Understanding Pipeline & Dialogue State Machine
+
+Every voice turn flows through deterministic normalisation first so common Hindi/Hinglish commands complete without any network round-trip. Multi-action sentences (for example, *"Sharma ji ne 200 diye aur Verma ji ke 100 udhaar likho"*) are split by `splitIntoClauses()` only when the left clause ends in an action verb, then confirmed sequentially so one *"haan"* never commits a hidden second risk warning.
+
+```mermaid
+stateDiagram-v2
+    [*] --> IDLE
+    IDLE --> LISTENING: Tap / Hold Mic
+    LISTENING --> PROCESSING: Post-speech silence or Stop
+    IDLE --> PROCESSING: Debug / Quick Entry submit
+
+    PROCESSING --> SPEAKING: Read-only Query or Language Switch
+    PROCESSING --> AWAITING_SLOT: Missing amount, customer, or cash/UPI count
+    PROCESSING --> AWAITING_DISAMBIGUATION: Two close entity matches (delta <= 0.1)
+    PROCESSING --> AWAITING_CONFIRM: Write intent prepared + Risk check evaluated
+    PROCESSING --> ERROR: Empty or low-confidence transcript
+
+    AWAITING_SLOT --> PROCESSING: User speaks/types missing slot
+    AWAITING_DISAMBIGUATION --> AWAITING_CONFIRM: User picks entity
+    AWAITING_CONFIRM --> AWAITING_CONFIRM: Mid-confirm edit ("nahi, 300") or Next queued intent
+    AWAITING_CONFIRM --> UNDO_WINDOW: Owner confirms ("haan" / Tap Confirm)
+    AWAITING_CONFIRM --> IDLE: "nahi" / Cancel / 8s silence auto-cancel
+
+    UNDO_WINDOW --> IDLE: 10s timer expires or Reversal ("Undo")
+    SPEAKING --> IDLE: Dismiss card
+    ERROR --> IDLE: Retry mic / Quick Entry (opens on 2nd error)
+```
+
+**Built-in Risk & Safety Guards before Ledger Commit:**
+- **`credit_warning`**: Alerts when adding credit to an overdue customer, a `red`-tier customer, or an order exceeding `creditLimitPaise`.
+- **`high_amount`**: Forces explicit second review above threshold (`₹10,000` default, configurable in Settings) and renders the amount in words (`numberToWords`).
+- **`duplicate`**: Flags identical `(customer, amount, type)` entries within 30 seconds.
+- **`payment_exceeds`**: Offers either capping repayment to current balance or keeping the full payment amount.
+- **`upi_verify`**: Flags UPI receipts for later verification (*"Paisa aa gaya?"*) and highlights unverified UPI totals at Day Close.
+
+### 3. Opt-In Cloud Backup & Key-Addressed Order Inbox
+
+By default, BolMunim works **100% locally** (`On this phone only`). Cloud features require explicit owner consent and use cryptographic separation so no shop can ever read another shop's backup or orders:
+
+```mermaid
+sequenceDiagram
+    participant C as Customer Public Page
+    participant S as Next.js API Routes
+    participant DB as Supabase RLS or Mirror
+    participant O as Owner Phone Dexie Store
+
+    Note over O: Opts in to Cloud Backup -> generates 256-bit backupCode
+    O->>S: POST /api/sync/push [Header: x-bolmunim-vault = backupCode]
+    S->>S: Allowlist check (19 tables), cap <= 2 MB, vaultId = sha256(backupCode)
+    S->>DB: Upsert into sync_events keyed by (vault_id, id)
+
+    Note over C,O: Owner shares QR poster containing ?to=sha256(inboxKey)[0..32]
+    C->>S: POST /api/inbox/[slug] (transcript + raw item lines + honeypot)
+    S->>DB: Store in public_orders tagged with inbox_id
+    O->>S: GET /api/inbox/[slug] [Header: x-bolmunim-inbox-key]
+    S->>DB: Verify inboxId == sha256(key)[0..32] & return matching orders
+    O->>O: Re-price items from local catalogue (ignores client totals/prices)
+```
+
+---
+
+## Five Modules, One Shared Ledger
+
+| Module | Route | Core Capabilities |
+| :--- | :--- | :--- |
+| **Bol-Khata** | [`/`](<app/(shell)/page.tsx>), [`/customers/[id]`](<app/(shell)/customers/[id]/page.tsx>) | Voice *udhaar*, cash/UPI repayments (*"Paisa aa gaya?"*), itemised sales (auto-deducting stock), shop expenses, personal withdrawals, staff advances/attendance (`Helpers`), customer statements, stamp animation, 10s Undo, and full reversal history. |
+| **Bol-Vasooli** | [`/vasooli`](<app/(shell)/vasooli/page.tsx>) | Receivables dashboard, FIFO credit ageing (`computeCustomerFifoAgeing`), 0–100 repayment trust score (`green`/`amber`/`red`/`new`), multi-language WhatsApp reminder previews with Tone 1/Tone 2 escalation, quiet hours, weekly frequency caps, promises-to-pay, credit limits, and write-offs. |
+| **Bol-Stock** | [`/stock`](<app/(shell)/stock/page.tsx>) | Automatic stock movements on sales/orders/deliveries, count checks with shrinkage detection, unknown-vs-zero stock tracking, expiry batch alerts, dead-stock cash lockup, weekly missed-demand ranking, supplier price comparisons, buy-X-get-Y schemes, one-tap reorder, delivery mismatch tracking, and supplier payments. |
+| **Bol-Order** | [`/order`](<app/(shell)/order/page.tsx>), [`/order/[slug]`](<app/order/[slug]/page.tsx>), [`/shop/qr`](app/shop/qr/page.tsx) | Customer voice-note inbox (live audio upload via `/api/stt-file` or transcript), public ordering web link + printable QR poster, automatic catalogue pricing + stock reservation on confirm (preventing double deduction), helper assignment, delivery board, bill previews, reorder & owner-confirmed festival nudges. |
+| **Bol-Hisaab** | [`/hisaab`](<app/(shell)/hisaab/page.tsx>) | Spoken profit, sales, top items, peak hours & expenses; pure inline SVG charts; progressive purchase-cost capture; guided or one-shot voice Day Close with cash/UPI variance; margin-based pricing advice; GST summary, B2B invoice, Financial Passport (`Print / PDF`); licence renewal reminders & morning briefing (*"Aaj ka hisaab shuru"*). |
+
+### Sample Voice Commands (Hindi, Hinglish & Regional Languages)
+
+| What you say | Module | What BolMunim does |
+| :--- | :--- | :--- |
+| `Aaj ka hisaab shuru` | Briefing | Speaks pending dues, overdue count, low stock, 2-day expiries & upcoming licences |
+| `Sharma ji ke 350 udhaar likho` | Khata | Reads back `₹350`, confirms, updates Sharma ji balance & shows 10s Undo |
+| `Gupta ji ko 2 kilo cheeni udhaar di 90 rupaye` | Khata + Stock | Records ₹90 credit, subtracts 2 kg *Cheeni* stock & adds customer purchase history |
+| `Sharma ji ne 200 diye aur Verma ji ke 100 udhaar likho` | Multi-Intent | Splits safely into two actions and walks through each confirmation sequentially |
+| `7 din se zyada baaki walon ko yaad dilao` | Vasooli | Generates polite Tone 1/2 WhatsApp drafts in each customer's preferred language |
+| `Maggi khatam` / `Ramesh ko 5 bag atta ka order bhejo` | Stock | Flags low stock and drafts supplier WhatsApp order with active scheme hints |
+| `Aaj ka profit kitna` | Hisaab | Answers spoken net/gross profit and flags % of sales missing cost prices |
+| `Din ka hisaab band karo cash 4200 UPI 6100` | Hisaab | Reconciles cash/UPI totals, highlights cash diff & unverified UPI receipts |
+
+*(Tapping any phrase on [`/help`](<app/(shell)/help/page.tsx>) simulates speaking it immediately.)*
+
+---
+
+## Data Model & Security Design
+
+### IndexedDB Schema (`src/db/schema.ts` — 22 Tables)
+
+| Group | Tables | Notes |
+| :--- | :--- | :--- |
+| **Shop & Access** | `shops`, `profiles`, `helpers`, `helperEvents`, `appMeta` | Shop language/settings, owner vs. helper role guards, local backup/inbox secrets in `appMeta` (never synced). |
+| **Parties & Catalogue** | `customers`, `items`, `suppliers`, `supplierQuotes`, `schemes` | Aliases & phonetic lookup, preferred language, credit limits, cost/selling/MRP in integer paise, unit conversions. |
+| **Shared Ledger & Stock** | `ledgerEntries`, `stockMovements`, `stockBatches`, `missedDemands` | Append-only entries linked via `groupId`, `reversalOf`, `reversedBy`, and optional `voiceLogId` for dispute proof. |
+| **Orders, Collections & Hisaab** | `customerOrders`, `supplierOrders`, `reminders`, `dayCloses`, `licenseReminders` | Full status audit trail (`statusHistory`), delivery mismatches, reminder cap history, day-close variance logs. |
+| **Voice & Offline Sync** | `voiceLogs`, `pendingVoices`, `syncOutbox` | Spoken transcript & confidence logs, queued offline audio blobs awaiting tap-to-confirm, allowlisted sync queue. |
+
+### Server API Routes (`app/api/`)
+
+| Endpoint | Method | Purpose & Protections |
+| :--- | :--- | :--- |
+| `/api/health` | `GET` | Reports active capabilities (`llm`, `sttFile`, `supabase`, provider names) without exposing keys. |
+| `/api/parse` | `POST` | Server-only LLM fallback (`anthropic` SDK structured schema, `gemini`, `openai`). 16 KB body cap, Zod validation, strips all PII except entity names + transcript, retries once on invalid JSON, falls back to `RuleParser`. |
+| `/api/stt-file` | `POST` | Transcribes uploaded/offline customer voice notes in memory (no disk writes) via `sarvam` (`saarika:v2`) or OpenAI `whisper-1`. 10 MB / ~60s audio cap; returns 503 `Basic mode` if unconfigured. |
+| `/api/sync/push` & `/pull` | `POST` / `GET` | Validates `x-bolmunim-vault` token (`>= 32` chars), hashes to `vaultId`, enforces 19-table allowlist (`SYNC_TABLES`), 2 MB body cap, IP rate limiting, and `(synced_at, id)` cursor paging. |
+| `/api/inbox/[slug]` | `POST` / `GET` | Public customer submission (`POST` with honeypot + 32 KB cap + rate limit) scoped to `?to=<inboxId>`; owner `GET` verifies `x-bolmunim-inbox-key` hash match. |
+
+When `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are set and [`supabase/migrations/0001_bolmunim_init.sql`](supabase/migrations/0001_bolmunim_init.sql) is applied, `sync_events` and `public_orders` enable Postgres **Row Level Security** with `anon` and `authenticated` privileges completely revoked.
+
+---
+
+## Repository Structure
+
+```text
+BolMunim/
+├── app/
+│   ├── (shell)/                  # Shared bottom-nav Lal Bahi shell
+│   │   ├── page.tsx              # Bol-Khata home ledger & today summary
+│   │   ├── customers/[id]/       # Customer FIFO ageing, trust score & statement
+│   │   ├── vasooli/              # Collections dashboard & WhatsApp reminder preview
+│   │   ├── stock/                # Stock alerts, expiry, dead stock, demand, suppliers
+│   │   ├── order/                # Voice-note inbox, delivery board & nudges
+│   │   ├── hisaab/               # P&L analytics, Day Close, GST, Invoice, Passport
+│   │   ├── settings/             # Language, Fast Mode, Cloud Backup code, CSV/JSON export
+│   │   └── help/                 # Interactive spoken command directory
+│   ├── order/[slug]/             # Public customer voice-ordering page (?to=inboxId)
+│   ├── shop/qr/                  # Printable shop QR ordering poster
+│   └── api/                      # Next.js API routes (health, parse, stt-file, sync, inbox)
+├── src/
+│   ├── voice/                    # SttProvider / TtsProvider (Web Speech + audio chimes)
+│   ├── nlu/                      # Normaliser, ruleParser, resolver, anthropicParser, llmClient, Zod & JSON schemas
+│   ├── dialogue/                 # State machine, confirmation builders, risk checks, multi-intent queue
+│   ├── domain/                   # Shared ledger math, khata, vasooli, stock, order, hisaab, briefing, festivals
+│   ├── reports/                  # GST summary, B2B invoice & Financial Passport generators
+│   ├── db/                       # Dexie schema (22 tables), outbox reversals, sync & inboxStore
+│   ├── i18n/                     # Lazy-loaded hi/en/ta/kn/mr dictionaries + enum labels + Indian number-to-words
+│   ├── server/                   # Server-only SHA-256 helpers, rate limiter & Supabase service-role client
+│   ├── ui/                       # AppShell, VoiceContext, VoiceOverlays, TrustBadge, SVG Icons
+│   └── data/                     # Deterministic PRNG seed engine (seed=42), synonyms.json, festivals.json
+├── prompts/parse.system.md       # System prompt & slot rules for /api/parse
+├── supabase/migrations/          # 0001_bolmunim_init.sql (sync_events & public_orders with RLS)
+├── tests/                        # Vitest suites (12 files, 42 tests + 44 golden utterances) & Playwright 360px E2E
+└── docs/                         # Spec, DECISIONS.md, IMPLEMENTATION_STATUS.md & README screenshots
+```
+
+---
+
+## Quick Start & Configuration
+
+### Prerequisites
+- **Node.js 22+** and npm
+- **Google Chrome** (recommended for live Web Speech API + Playwright E2E)
+
+### 1. Install & Run Locally
 
 ```bash
+git clone https://github.com/omsrajput977/BolMunim.git
+cd BolMunim
 npm install
-npm run dev          # http://localhost:3000, open in Chrome at phone width (360 px)
+npm run dev
 ```
 
-Keep **Start with demo data** ticked and tap **Get started**. Then tap the mic (or open **"Type what I said"** if there is no microphone) and say:
+Open **`http://localhost:3000`** in Chrome (use `localhost`, not a raw LAN IP over HTTP, so the browser permits microphone access), resize or open DevTools at **360 px width**, keep **Start with demo data** ticked, and tap **Get started**.
 
-| Say | What happens |
-|---|---|
-| Aaj ka hisaab shuru | Morning briefing: dues, low stock, expiries, licences |
-| Sharma ji ke 350 udhaar likho | Read-back, "haan", the entry writes itself into the ledger |
-| Gupta ji ke 200 udhaar | Gentle warning: Gupta ji already owes ₹300 for 25 days |
-| Sharma ji ne 200 diye aur Verma ji ke 100 udhaar likho | Two entries, each read back and confirmed |
-| 7 din se zyada baaki walon ko yaad dilao | Reminder preview in each customer's language, sent via WhatsApp |
-| Maggi khatam · Atta kam hai, Ramesh ko 5 bag ka order bhejo | Low stock, supplier order with scheme hint |
-| Aaj ka profit kitna | Spoken answer, with the share of sales that has no cost price |
-| Din ka hisaab band karo cash 4200 UPI 6100 | Day close with cash/UPI mismatch |
+### 2. Optional Environment Variables (`.env.local`)
 
-The **Help** screen lists more phrases; tapping one runs it as if spoken.
+Everything works out of the box with **zero API keys** (**Basic mode**: offline `RuleParser`, browser Web Speech, and local IndexedDB). Copy [`.env.example`](.env.example) to `.env.local` to unlock cloud enhancements:
 
-## Five modules, one ledger
+```env
+# Optional LLM fallback for Tamil/Kannada/Marathi script & free-form phrasing
+# Supported: anthropic | gemini | openai
+LLM_PROVIDER=anthropic
+LLM_API_KEY=
+LLM_MODEL=                # Defaults: claude-opus-5-5 / gemini-2.0-flash / gpt-4o-mini
 
-| Module | Screen | What it does |
-|---|---|---|
-| **Bol-Khata** | Khata | Credit (udhaar), payments with "Paisa aa gaya?" check, itemised sales, expenses, personal withdrawals, helper advances, statements, 10-second undo, voice-confirmed history |
-| **Bol-Vasooli** | Vasooli | Collections dashboard, FIFO ageing, trust scores, polite reminders in five languages, promises to pay, credit limits, write-offs |
-| **Bol-Stock** | Stock | Automatic stock movements, counts with shrinkage detection, low-stock and expiry alerts, missed demand, supplier orders, schemes, delivery mismatches, supplier payments |
-| **Bol-Order** | Order | Voice-note inbox, public order page and QR poster, pricing, delivery board, settlement to the ledger, reorder and festival nudges |
-| **Bol-Hisaab** | Hisaab | Profit and sales by voice, insights, day close, pricing advice, GST summary, B2B invoice, financial passport, licences, festivals |
+# Optional audio-file transcription for offline/WhatsApp voice notes (/api/stt-file)
+# Supported: sarvam | whisper (OpenAI)
+STT_FILE_PROVIDER=
+STT_FILE_API_KEY=
 
-Full feature-by-feature status: [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md). Product spec: [`docs/BolMunim_Build_Spec.md`](docs/BolMunim_Build_Spec.md). Design choices: [`DECISIONS.md`](DECISIONS.md).
+# Optional durable cloud backup & remote order inbox (apply supabase/migrations/ first)
+SUPABASE_URL=
+SUPABASE_SERVICE_ROLE_KEY=
 
-## How it works
-
-```
-speech ─▶ Normaliser ─▶ RuleParser (fast, offline) ──┐
-                     └▶ /api/parse (LLM, optional) ──┴▶ Resolver ─▶ Dialogue manager ─▶ Domain services ─▶ Dexie ledger
-                                                         (fuzzy names)   (read-back, risk     (Khata, Vasooli,    (IndexedDB, append-only,
-                                                                          checks, undo)        Stock, Order,       integer paise)
-                                                                                               Hisaab)
+# Default UI & speech recognition language: hi | en | ta | kn | mr
+NEXT_PUBLIC_DEFAULT_LANG=hi
 ```
 
-- **Local first.** IndexedDB on the phone is the source of truth. Everything works offline except live speech recognition, which queues audio for later.
-- **Replies are templates.** The LLM only understands speech; every spoken reply and customer message comes from fixed templates in five languages.
-- **Append-only ledger.** Money is integer paise. Undo and edits create reversal entries; nothing is deleted.
+> **Tip:** Without a paid Anthropic/OpenAI key, **Google AI Studio (`LLM_PROVIDER=gemini`)** offers a recurring free tier that works directly with `/api/parse`, and **Supabase Free Tier** supports both backup sync and public order tables.
 
-## Privacy and security
+---
 
-- **Data stays on the phone** unless the owner turns on **Cloud backup** in Settings. Backup is scoped by a backup code that only the phone holds; the server stores rows under its hash and returns them only to the same code.
-- **Customer orders** reach the owner through a private inbox: the shared link and QR carry a public id, and only the owner's device can read the orders. Imported orders are re-priced from the owner's own catalogue.
-- **The LLM sees only** the transcript, the date and customer/item/supplier names, never phone numbers, balances or ledger rows.
-- **Helpers** cannot open profit, the passport, exports or delete. Deleting data needs the shop name typed or dictated, then a tap.
-- API routes validate input with Zod, cap body sizes, rate-limit per IP and keep keys server-side.
+## Quality Checks, Bundle Budget & CI
 
-## Configuration
-
-Everything is optional. Without keys BolMunim runs in **Basic mode** (rule parser, browser speech, local database). Copy `.env.example` to `.env.local`:
-
-| Variable | Purpose |
-|---|---|
-| `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL` | Speech understanding for Tamil/Kannada script and sentences the rules miss. Default provider `anthropic`, default model `claude-opus-5-5` |
-| `STT_FILE_PROVIDER`, `STT_FILE_API_KEY` | Transcribing uploaded voice notes (`whisper` or `sarvam`) |
-| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Durable cloud backup and public-order inbox. Apply `supabase/migrations` first; the key is server-only |
-
-Without Supabase, backup and the public inbox live in server memory (fine for a demo, lost on restart).
-
-## Quality checks
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs all checks and 360 px E2E tests against the production build on every push to `main` and every pull request:
 
 ```bash
-npm run check          # typecheck + ESLint (zero warnings) + unit tests
-npm run build          # production build; home route must stay under 200 KB
-npm run test:e2e       # Playwright at 360 px against the dev server
-npm run test:e2e:prod  # same against a production build (what CI runs)
+npm run check          # TypeScript (tsc --noEmit) + ESLint (--max-warnings 0) + Vitest (12 files, 42 tests)
+npm run build          # Production build (Home route first-load JS: 196 KB <= 200 KB budget)
+npm run test:e2e       # Playwright 360x780 E2E suite against dev server (set E2E_PORT if :3000 is busy)
+npm run test:e2e:prod  # Playwright 360x780 E2E suite against next start (mirrors CI)
 ```
 
-Set `E2E_PORT` if port 3000 is taken. CI runs all of this on every push and pull request.
+---
 
-The test suite covers the 44 golden utterances, ledger maths (FIFO ageing, trust score, profit, expected cash), the dialogue manager, all five modules, cross-shop isolation of backup and inbox, the LLM request contract, and translation completeness; 11 end-to-end flows exercise the app in a phone-sized browser.
+## Honest Limits & Further Documentation
 
-## Honest limits
+- **WhatsApp delivery:** Reminders, bills, and supplier orders open prefilled `wa.me` links inside the user tap; unattended background sending and receiving WhatsApp audio webhooks require the **WhatsApp Business API**.
+- **UPI verification:** Prompting *"Paisa aa gaya?"* and flagging unverified receipts relies on owner confirmation; real bank reconciliation requires a PSP webhook or Android notification listener.
+- **Offline live dictation:** Browser Web Speech requires internet access; offline speech is captured as audio blobs in `pendingVoices` for later transcription and explicit tap-to-confirm.
+- **Regional translations:** Tamil, Kannada, and Marathi UI/reminder strings are machine-drafted (`_meta` flagged) and queued for native-speaker review.
+- **Festival dates & tax reports:** Festival alerts rely on owner-confirmed calendar dates; GST summaries and the Financial Passport reflect shop-reported records only.
 
-- **WhatsApp:** reminders, bills and supplier orders open a prefilled WhatsApp message; sending automatically and receiving voice notes need the WhatsApp Business API.
-- **UPI verification:** the app asks "Paisa aa gaya?" and flags unconfirmed UPI at day close; checking real bank credits needs a bank/PSP API or an Android notification listener.
-- **Offline speech:** browser speech recognition needs internet; offline audio is queued and transcribed later into a "waiting for your OK" tray, never saved automatically.
-- **Browsers:** live speech works best in Chrome on Android. Elsewhere, upload a voice note or use "Type what I said".
-- **Translations:** Tamil, Kannada and Marathi text is machine-drafted and needs native-speaker review.
-- **Festival dates** change every year; the owner confirms them once and the app never guesses.
-- **Tax and credit:** reports summarise shop-reported data. They are not tax advice, a credit rating or a loan approval.
+Read further:
+- **Feature-by-Feature Matrix:** [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md)
+- **Full Product Specification:** [`docs/BolMunim_Build_Spec.md`](docs/BolMunim_Build_Spec.md)
+- **Architectural Decisions (1–30):** [`DECISIONS.md`](DECISIONS.md)
