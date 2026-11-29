@@ -980,12 +980,19 @@ export function generateSeedDataset(referenceDate = new Date()): SeedDataset {
     for (let j = 0; j < count; j++) {
       let entryIso: string;
       if (daysAgo === 0) {
-        // Keep today's seeded sales strictly in the past relative to referenceDate, on the same IST day
+        // Keep today's seeded sales strictly in the past relative to referenceDate, on the same
+        // IST day, and inside shop hours (from 07:00 IST) so the demo never shows 2 AM sales.
+        // Before 07:30 IST the shop has barely opened, so squeeze them into the last hour.
         const istOffsetMs = 5.5 * HOUR_MS;
         const refIst = new Date(referenceDate.getTime() + istOffsetMs);
-        const startOfIstDayMs =
-          Date.UTC(refIst.getUTCFullYear(), refIst.getUTCMonth(), refIst.getUTCDate(), 0, 1, 0, 0) -
+        const istDayMs = (h: number, min = 0) =>
+          Date.UTC(refIst.getUTCFullYear(), refIst.getUTCMonth(), refIst.getUTCDate(), h, min, 0, 0) -
           istOffsetMs;
+        const shopOpenMs = istDayMs(7, 0);
+        const startOfIstDayMs =
+          referenceDate.getTime() - shopOpenMs >= 30 * 60000
+            ? shopOpenMs
+            : Math.max(istDayMs(0, 1), referenceDate.getTime() - HOUR_MS);
         const spanMs = Math.max(60000, referenceDate.getTime() - startOfIstDayMs - 60000);
         const offsetMs = Math.floor((spanMs * (j + 1)) / (count + 1));
         entryIso = new Date(startOfIstDayMs + offsetMs).toISOString();

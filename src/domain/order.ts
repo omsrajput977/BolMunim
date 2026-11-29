@@ -21,6 +21,8 @@ export interface RawOrderLineInput {
   name: string;
   qty: number;
   unit: Unit;
+  /** Known catalogue item (e.g. when repeating an order); skips fuzzy matching. */
+  itemId?: string;
 }
 
 /**
@@ -35,7 +37,10 @@ export function resolveAndPriceOrderLines(
   let totalPaise = 0;
 
   for (const raw of rawLines) {
-    const res = resolveItem(raw.name, items);
+    const known = raw.itemId ? items.find((i) => i.id === raw.itemId) : undefined;
+    const res = known
+      ? ({ status: 'matched', entity: known } as const)
+      : resolveItem(raw.name, items);
     if (res.status !== 'matched') {
       lines.push({
         rawName: raw.name,
@@ -439,23 +444,33 @@ export async function repeatCustomerOrder(
     .where('customerId')
     .equals(customer.id)
     .toArray();
-  const latest = orders.sort(
-    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-  )[0];
+  // "Pichla order" means the last order the customer actually kept. Cancelled
+  // orders are skipped, and ties on createdAt fall back to the ULID id, which
+  // is monotonic, so the most recently created order always wins.
+  const latest = orders
+    .filter((o) => o.status !== 'CANCELLED')
+    .sort((a, b) => {
+      const byTime = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      return byTime !== 0 ? byTime : b.id.localeCompare(a.id);
+    })[0];
   if (!latest) return null;
 
-  const newOrder: CustomerOrder = {
-    ...latest,
-    id: ulid(),
+  // Re-price against today's catalogue and stock instead of copying old prices.
+  return createCustomerOrder(db, {
+    customerId: customer.id,
+    customerNameRaw: latest.customerNameRaw,
     source: 'owner_voice',
-    status: 'NEW',
-    paymentMode: 'pending',
-    statusHistory: [{ status: 'NEW', at: nowIso, by: enteredBy }],
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  };
-  await putWithOutbox(db, 'customerOrders', newOrder);
-  return newOrder;
+    transcript: latest.transcript,
+    rawLines: latest.lines.map((l) => ({
+      name: l.rawName,
+      qty: l.qty,
+      unit: l.unit,
+      itemId: l.itemId,
+    })),
+    deliveryRequired: latest.deliveryRequired,
+    enteredBy,
+    nowIso,
+  });
 }
 
 /**
