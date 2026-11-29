@@ -2,73 +2,94 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { ulid } from 'ulid';
 import type { CustomerOrder } from '@/db/types';
+import { INBOX_KEY_HEADER } from '@/db/syncTables';
+import {
+  INBOX_ID_PATTERN,
+  SECRET_PATTERN,
+  SLUG_PATTERN,
+  ULID_PATTERN,
+  clientIp,
+  createRateLimiter,
+  getSupabaseConfig,
+  inboxIdFromKey,
+  readCappedText,
+  supabaseHeaders,
+} from '@/server/security';
+
+const MAX_BODY_BYTES = 32_768;
+const MAX_ORDERS_PER_SLUG = 200;
 
 const PublicOrderBodySchema = z.object({
-  name: z.string().min(1).max(80),
-  phone: z.string().max(20).optional(),
+  // Public id from the shop's link/QR (?to=...). Orders are filed under it and
+  // only the device holding the matching secret inbox key can read them.
+  inboxId: z.string().regex(INBOX_ID_PATTERN),
+  clientOrderId: z.string().regex(ULID_PATTERN).optional(),
+  name: z.string().trim().min(1).max(80),
+  phone: z
+    .string()
+    .trim()
+    .regex(/^\+?[0-9 -]{6,20}$/)
+    .optional()
+    .or(z.literal('').transform(() => undefined)),
   lang: z.enum(['hi', 'en', 'ta', 'kn', 'mr']).default('hi'),
-  transcript: z.string().min(1).max(600),
+  transcript: z.string().trim().min(1).max(600),
+  // Prices from the public page are a hint only; the owner's app re-prices
+  // every line against its own catalogue when the order is imported.
   lines: z
     .array(
       z.object({
-        itemId: z.string().optional(),
-        rawName: z.string().min(1).max(80),
+        itemId: z.string().max(64).optional(),
+        rawName: z.string().trim().min(1).max(80),
         qty: z.number().positive().max(1000),
         unit: z.enum(['kg', 'g', 'l', 'ml', 'pcs', 'packet', 'bag', 'dozen', 'box']),
-        pricePaise: z.number().int().nonnegative().optional(),
+        pricePaise: z.number().int().nonnegative().max(10_000_000).optional(),
         status: z.enum(['matched', 'needs_price', 'out_of_stock', 'unknown_item']),
       })
     )
+    .min(1)
     .max(40),
-  totalPaise: z.number().int().nonnegative().default(0),
-  companyWebsite: z.string().optional(), // honeypot
+  totalPaise: z.number().int().nonnegative().max(100_000_000).default(0),
+  companyWebsite: z.string().max(200).optional(), // honeypot
 });
 
-// Simple per-process IP rate limiter & in-memory fallback inbox queue
-const ipHits = new Map<string, { count: number; resetAt: number }>();
-const memoryInboxBySlug = new Map<string, CustomerOrder[]>();
+const allowPost = createRateLimiter(25, 60_000);
+const allowGet = createRateLimiter(30, 60_000);
 
-function checkRateLimit(ip: string): boolean {
-  const now = Date.now();
-  const entry = ipHits.get(ip);
-  if (!entry || entry.resetAt < now) {
-    ipHits.set(ip, { count: 1, resetAt: now + 60_000 });
-    return true;
-  }
-  if (entry.count >= 25) return false;
-  entry.count += 1;
-  return true;
+// In-process fallback when Supabase is not configured (local demo).
+const MAX_INBOXES = 5_000;
+const memory = globalThis as unknown as {
+  __bolmunimInbox?: Map<string, CustomerOrder[]>;
+};
+// Keyed by `${slug}:${inboxId}`.
+const inboxes: Map<string, CustomerOrder[]> = (memory.__bolmunimInbox ??= new Map());
+
+type RouteContext = { params: Promise<{ slug: string }> };
+
+async function resolveSlug(context: RouteContext): Promise<string | null> {
+  const { slug } = await context.params;
+  const decoded = decodeURIComponent(slug).toLowerCase();
+  return SLUG_PATTERN.test(decoded) ? decoded : null;
 }
 
-export async function POST(
-  req: NextRequest,
-  context: { params: Promise<{ slug: string }> }
-) {
-  const { slug } = await context.params;
-  const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
-  if (!checkRateLimit(ip)) {
+export async function POST(req: NextRequest, context: RouteContext) {
+  const slug = await resolveSlug(context);
+  if (!slug) {
+    return NextResponse.json({ ok: false, error: 'Unknown shop' }, { status: 404 });
+  }
+  if (!allowPost(clientIp(req))) {
     return NextResponse.json(
       { ok: false, error: 'Too many requests, please wait a minute.' },
       { status: 429 }
     );
   }
 
-  let rawText = '';
-  try {
-    rawText = await req.text();
-    if (rawText.length > 32_768) {
-      return NextResponse.json(
-        { ok: false, error: 'Payload too large' },
-        { status: 413 }
-      );
-    }
-  } catch {
-    return NextResponse.json({ ok: false, error: 'Invalid body' }, { status: 400 });
+  const raw = await readCappedText(req, MAX_BODY_BYTES);
+  if (raw === null) {
+    return NextResponse.json({ ok: false, error: 'Payload too large' }, { status: 413 });
   }
-
   let jsonBody: unknown;
   try {
-    jsonBody = JSON.parse(rawText);
+    jsonBody = JSON.parse(raw);
   } catch {
     return NextResponse.json({ ok: false, error: 'Invalid JSON' }, { status: 400 });
   }
@@ -81,15 +102,19 @@ export async function POST(
     );
   }
 
-  // Honeypot trap: silently accept bots without storing
+  // Honeypot trap: answer like a success so bots learn nothing, store nothing.
   if (parsed.data.companyWebsite && parsed.data.companyWebsite.trim().length > 0) {
-    return NextResponse.json({ ok: true, data: { ignored: true } });
+    return NextResponse.json({ ok: true, data: { ignored: true } }, { status: 201 });
   }
 
   const now = new Date().toISOString();
   const order: CustomerOrder = {
-    id: ulid(),
+    // Reusing the browser's id lets the owner app de-duplicate the copy that
+    // also arrives over BroadcastChannel in same-browser demos.
+    id: parsed.data.clientOrderId ?? ulid(),
     customerNameRaw: parsed.data.name,
+    customerPhone: parsed.data.phone,
+    customerLang: parsed.data.lang,
     source: 'public_link',
     transcript: parsed.data.transcript,
     lines: parsed.data.lines,
@@ -103,66 +128,83 @@ export async function POST(
     updatedAt: now,
   };
 
-  // Optional Supabase insert if configured
-  const supaUrl = process.env.SUPABASE_URL;
-  const supaKey = process.env.SUPABASE_ANON_KEY;
-  if (supaUrl && supaKey) {
-    try {
-      await fetch(`${supaUrl}/rest/v1/public_orders`, {
-        method: 'POST',
-        headers: {
-          apikey: supaKey,
-          Authorization: `Bearer ${supaKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ id: order.id, slug, payload: order, created_at: now }),
-      });
-    } catch {
-      // Fallback to in-memory below
+  const supabase = getSupabaseConfig();
+  if (supabase) {
+    const res = await fetch(`${supabase.url}/rest/v1/public_orders?on_conflict=id`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(8_000),
+      headers: {
+        ...supabaseHeaders(supabase.key),
+        Prefer: 'resolution=ignore-duplicates,return=minimal',
+      },
+      body: JSON.stringify({
+        id: order.id,
+        slug,
+        inbox_id: parsed.data.inboxId,
+        payload: order,
+        created_at: now,
+      }),
+    }).catch(() => null);
+    if (!res || !res.ok) {
+      return NextResponse.json(
+        { ok: false, error: 'Could not save the order, please try again.' },
+        { status: 502 }
+      );
+    }
+  } else {
+    const box = `${slug}:${parsed.data.inboxId}`;
+    if (!inboxes.has(box) && inboxes.size >= MAX_INBOXES) {
+      return NextResponse.json({ ok: false, error: 'Inbox store full' }, { status: 507 });
+    }
+    const existing = inboxes.get(box) ?? [];
+    if (!existing.some((o) => o.id === order.id)) {
+      inboxes.set(box, [...existing.slice(-(MAX_ORDERS_PER_SLUG - 1)), order]);
     }
   }
 
-  const existing = memoryInboxBySlug.get(slug) ?? [];
-  memoryInboxBySlug.set(slug, [...existing.slice(-49), order]);
-
-  return NextResponse.json({ ok: true, data: { order } }, { status: 201 });
+  return NextResponse.json({ ok: true, data: { orderId: order.id } }, { status: 201 });
 }
 
-export async function GET(
-  req: NextRequest,
-  context: { params: Promise<{ slug: string }> }
-) {
-  const { slug } = await context.params;
-  const since = req.nextUrl.searchParams.get('since');
-
-  let orders = memoryInboxBySlug.get(slug) ?? [];
-  const supaUrl = process.env.SUPABASE_URL;
-  const supaKey = process.env.SUPABASE_ANON_KEY;
-  if (supaUrl && supaKey) {
-    try {
-      const qs = since
-        ? `slug=eq.${encodeURIComponent(slug)}&created_at=gt.${encodeURIComponent(since)}`
-        : `slug=eq.${encodeURIComponent(slug)}`;
-      const res = await fetch(`${supaUrl}/rest/v1/public_orders?${qs}&select=payload`, {
-        headers: {
-          apikey: supaKey,
-          Authorization: `Bearer ${supaKey}`,
-        },
-      });
-      if (res.ok) {
-        const rows = (await res.json()) as { payload: CustomerOrder }[];
-        const remoteOrders = rows.map((r) => r.payload);
-        const map = new Map<string, CustomerOrder>();
-        for (const o of [...orders, ...remoteOrders]) map.set(o.id, o);
-        orders = Array.from(map.values());
-      }
-    } catch {
-      // Fallback to memoryInbox
-    }
+export async function GET(req: NextRequest, context: RouteContext) {
+  const slug = await resolveSlug(context);
+  if (!slug) {
+    return NextResponse.json({ ok: false, error: 'Unknown shop' }, { status: 404 });
   }
+  const inboxKey = req.headers.get(INBOX_KEY_HEADER) ?? '';
+  if (!SECRET_PATTERN.test(inboxKey)) {
+    return NextResponse.json({ ok: false, error: 'Owner key required' }, { status: 401 });
+  }
+  if (!allowGet(clientIp(req))) {
+    return NextResponse.json({ ok: false, error: 'Too many requests' }, { status: 429 });
+  }
+  // The key is never stored; its hash names the inbox, so holding the key is
+  // the proof of ownership and no device can lock another out.
+  const inboxId = inboxIdFromKey(inboxKey);
 
-  if (since) {
-    orders = orders.filter((o) => o.createdAt > since);
+  const sinceRaw = req.nextUrl.searchParams.get('since');
+  const since = sinceRaw && !Number.isNaN(Date.parse(sinceRaw)) ? new Date(sinceRaw).toISOString() : null;
+
+  let orders: CustomerOrder[];
+  const supabase = getSupabaseConfig();
+  if (supabase) {
+    const qs = new URLSearchParams({
+      slug: `eq.${slug}`,
+      inbox_id: `eq.${inboxId}`,
+      select: 'payload',
+      order: 'created_at.asc',
+      limit: String(MAX_ORDERS_PER_SLUG),
+    });
+    if (since) qs.set('created_at', `gt.${since}`);
+    const res = await fetch(`${supabase.url}/rest/v1/public_orders?${qs.toString()}`, {
+      signal: AbortSignal.timeout(8_000),
+      headers: supabaseHeaders(supabase.key),
+    }).catch(() => null);
+    if (!res || !res.ok) {
+      return NextResponse.json({ ok: false, error: 'Inbox unavailable' }, { status: 502 });
+    }
+    orders = ((await res.json()) as { payload: CustomerOrder }[]).map((r) => r.payload);
+  } else {
+    orders = (inboxes.get(`${slug}:${inboxId}`) ?? []).filter((o) => !since || o.createdAt > since);
   }
 
   return NextResponse.json({ ok: true, data: { orders } });

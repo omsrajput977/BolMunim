@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
+import { getSupabaseConfig } from '@/server/security';
 
 const HealthResponseSchema = z.object({
   ok: z.literal(true),
@@ -18,12 +19,7 @@ export async function GET() {
   const hasSttFile = Boolean(
     process.env.STT_FILE_API_KEY && process.env.STT_FILE_API_KEY.trim().length > 0
   );
-  const hasSupabase = Boolean(
-    process.env.SUPABASE_URL &&
-      process.env.SUPABASE_URL.trim().length > 0 &&
-      process.env.SUPABASE_ANON_KEY &&
-      process.env.SUPABASE_ANON_KEY.trim().length > 0
-  );
+  const hasSupabase = getSupabaseConfig() !== null;
 
   const payload = HealthResponseSchema.parse({
     ok: true,

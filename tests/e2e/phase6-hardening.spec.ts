@@ -15,7 +15,16 @@ test.describe('Phase 6 E2E: Offline Sync, Tamil Voice Switch & 360px Viewport La
     page.on('pageerror', (err) => errors.push(err.message));
 
     await completeOnboardingWithDemo(page);
-    await expect(page.getByTestId('sync-status')).toContainText('सिंक हो गया');
+    // Backup is off by default: nothing leaves the phone.
+    await expect(page.getByTestId('sync-status')).toContainText('सिर्फ़ इस फ़ोन पर');
+
+    // Owner opts in to cloud backup in Settings; the snapshot uploads.
+    await page.goto('/settings');
+    const toggle = page.getByTestId('cloud-sync-toggle');
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+    await expect(page.getByTestId('sync-status')).toContainText('सिंक हो गया', { timeout: 15000 });
+    await page.goto('/');
 
     // Go offline and add a Quick Entry
     await context.setOffline(true);

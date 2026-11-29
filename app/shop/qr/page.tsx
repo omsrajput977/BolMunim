@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { getDb } from '@/db/schema';
+import { getPublicOrderPath } from '@/db/sync';
 
 export default function ShopQrPosterPage() {
   const db = getDb();
@@ -16,10 +17,15 @@ export default function ShopQrPosterPage() {
   const [orderUrl, setOrderUrl] = useState<string>(`/order/${slug}`);
 
   useEffect(() => {
-    const fullUrl = `${window.location.origin}/order/${slug}`;
-    setOrderUrl(fullUrl);
-    // Lazy-load qrcode library per Section 10.4
-    import('qrcode')
+    if (!shop) return;
+    let fullUrl = '';
+    getPublicOrderPath(db, slug)
+      .then((path) => {
+        fullUrl = `${window.location.origin}${path}`;
+        setOrderUrl(fullUrl);
+        // Lazy-load qrcode library per Section 10.4
+        return import('qrcode');
+      })
       .then((QRCode) =>
         QRCode.toString(fullUrl, {
           type: 'svg',
@@ -29,7 +35,7 @@ export default function ShopQrPosterPage() {
       )
       .then((svg) => setQrSvg(svg))
       .catch(() => undefined);
-  }, [slug]);
+  }, [db, shop, slug]);
 
   return (
     <main className="min-h-screen bg-paper text-ink max-w-md mx-auto p-4 space-y-5">

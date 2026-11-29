@@ -117,7 +117,18 @@
   },
   "sync": {
     "synced": "Synced",
-    "pending": "Sync pending: {count}"
+    "pending": "Sync pending: {count}",
+    "local_only": "On this phone only",
+    "title": "Cloud backup",
+    "consent_body": "Your records are on this phone only. Turning on backup also keeps customers, khata and stock on our server so you can get them back if the phone is lost. You can turn it off any time.",
+    "backup_code": "Backup code",
+    "backup_code_help": "Write this code down and keep it safe. You need it to bring your records to a new phone. Do not share it.",
+    "show_code": "Show code",
+    "restore_label": "New phone? Enter your backup code",
+    "restore_button": "Restore records",
+    "restore_invalid": "That code is not valid. Please check it.",
+    "restore_done": "{count} records restored.",
+    "server_note": "Supabase is not connected on the server, so the backup only lasts until the server restarts (demo)."
   },
   "trust": {
     "green": "Reliable",

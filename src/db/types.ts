@@ -291,6 +291,10 @@ export interface CustomerOrder {
   id: ID;
   customerId?: ID;
   customerNameRaw: string;
+  /** Phone typed on the public order page (used only to match the customer and for wa.me links). */
+  customerPhone?: string;
+  /** Language the customer ordered in on the public page. */
+  customerLang?: Lang;
   source: 'owner_voice' | 'voice_note' | 'public_link' | 'sample';
   transcript: string;
   audioRef?: string;

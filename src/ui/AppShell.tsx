@@ -280,14 +280,21 @@ function ShellInner({ children }: { children: React.ReactNode }) {
                 className="inline-flex items-center gap-1"
               >
                 <span
+                  aria-hidden="true"
                   className={`w-2.5 h-2.5 rounded-full ${
-                    isOffline || outboxCount > 0 ? 'bg-marigold' : 'bg-emerald-300'
+                    !shop.settings.cloudSyncConsent
+                      ? 'bg-paper/80'
+                      : isOffline || outboxCount > 0
+                        ? 'bg-marigold'
+                        : 'bg-emerald-300'
                   }`}
                 />
                 <span>
-                  {outboxCount > 0
-                    ? t(lang, 'sync.pending', { count: outboxCount })
-                    : t(lang, 'sync.synced')}
+                  {!shop.settings.cloudSyncConsent
+                    ? t(lang, 'sync.local_only')
+                    : outboxCount > 0
+                      ? t(lang, 'sync.pending', { count: outboxCount })
+                      : t(lang, 'sync.synced')}
                 </span>
               </span>
             </div>

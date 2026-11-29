@@ -146,6 +146,90 @@ export async function createCustomerOrder(
   return order;
 }
 
+const UNITS: readonly Unit[] = ['kg', 'g', 'l', 'ml', 'pcs', 'packet', 'bag', 'dozen', 'box'];
+const ULID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+
+function lastTenDigits(phone: string | undefined): string | null {
+  const digits = (phone ?? '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : null;
+}
+
+/**
+ * O3: Brings an order from the public page (or the server inbox) into the
+ * owner's book. The incoming payload is untrusted: only the customer's words
+ * (name, phone, language, transcript, item names, quantities, units) are kept,
+ * and every line is re-priced against this shop's own catalogue and stock.
+ * Returns the stored order, or null if it was already imported or unusable.
+ */
+export async function importPublicOrder(
+  db: BolMunimDB,
+  incoming: unknown,
+  nowIso = new Date().toISOString()
+): Promise<CustomerOrder | null> {
+  if (!incoming || typeof incoming !== 'object') return null;
+  const src = incoming as Partial<CustomerOrder>;
+  if (typeof src.id !== 'string' || !ULID_RE.test(src.id)) return null;
+  if (await db.customerOrders.get(src.id)) return null;
+
+  const rawLines: RawOrderLineInput[] = (Array.isArray(src.lines) ? src.lines : [])
+    .slice(0, 40)
+    .filter(
+      (l): l is CustomerOrderLine =>
+        Boolean(l) &&
+        typeof l.rawName === 'string' &&
+        l.rawName.trim().length > 0 &&
+        typeof l.qty === 'number' &&
+        Number.isFinite(l.qty) &&
+        l.qty > 0 &&
+        l.qty <= 1000 &&
+        UNITS.includes(l.unit)
+    )
+    .map((l) => ({ name: l.rawName.trim().slice(0, 80), qty: l.qty, unit: l.unit }));
+  if (rawLines.length === 0) return null;
+
+  const name = (typeof src.customerNameRaw === 'string' ? src.customerNameRaw : '').trim().slice(0, 80);
+  const phone = typeof src.customerPhone === 'string' ? src.customerPhone.trim().slice(0, 20) : undefined;
+  const lang = (['hi', 'en', 'ta', 'kn', 'mr'] as const).find((l) => l === src.customerLang);
+
+  const [items, movements, customers] = await Promise.all([
+    db.items.toArray(),
+    db.stockMovements.toArray(),
+    db.customers.toArray(),
+  ]);
+  // Link to a known customer only on a phone match or an exact name match.
+  const phoneKey = lastTenDigits(phone);
+  const customer =
+    (phoneKey && customers.find((c) => lastTenDigits(c.phone) === phoneKey)) ||
+    customers.find((c) => !c.archived && c.name.toLowerCase() === name.toLowerCase());
+
+  const { lines, totalPaise } = resolveAndPriceOrderLines(rawLines, items, movements);
+  const createdAt =
+    typeof src.createdAt === 'string' && !Number.isNaN(Date.parse(src.createdAt)) && src.createdAt <= nowIso
+      ? src.createdAt
+      : nowIso;
+
+  const order: CustomerOrder = {
+    id: src.id,
+    customerId: customer?.id,
+    customerNameRaw: name || customer?.name || 'Guest customer',
+    customerPhone: phone,
+    customerLang: lang,
+    source: 'public_link',
+    transcript: (typeof src.transcript === 'string' ? src.transcript : '').slice(0, 600),
+    lines,
+    deliveryRequired: true,
+    deliveryChargePaise: 0,
+    totalPaise,
+    paymentMode: 'pending',
+    status: 'NEW',
+    statusHistory: [{ status: 'NEW', at: createdAt, by: 'public_link' }],
+    createdAt,
+    updatedAt: nowIso,
+  };
+  await putWithOutbox(db, 'customerOrders', order);
+  return order;
+}
+
 /**
  * O4 inline pricing helper: updates item sellingPaise & refreshes line price on order.
  */

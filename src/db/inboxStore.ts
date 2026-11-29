@@ -1,8 +1,11 @@
 import type { CustomerOrder, CustomerOrderLine, Lang } from '@/db/types';
 import { ulid } from 'ulid';
+import { INBOX_KEY_HEADER } from './syncTables';
 
 export interface PublicOrderSubmission {
   slug: string;
+  /** Public inbox id from the shop's link (?to=). Without it the order stays in this browser. */
+  inboxId?: string;
   customerName: string;
   phone?: string;
   lang: Lang;
@@ -15,7 +18,7 @@ export interface PublicOrderSubmission {
 export interface InboxStore {
   submitPublicOrder(submission: PublicOrderSubmission): Promise<CustomerOrder>;
   subscribe(slug: string, onOrder: (order: CustomerOrder) => void): () => void;
-  pullPending(slug: string, sinceIso?: string): Promise<CustomerOrder[]>;
+  pullPending(slug: string, sinceIso?: string, inboxKey?: string): Promise<CustomerOrder[]>;
 }
 
 const STORAGE_KEY_PREFIX = 'bolmunim_demo_inbox_';
@@ -45,6 +48,8 @@ export class LocalDemoInbox implements InboxStore {
     const order: CustomerOrder = {
       id: ulid(),
       customerNameRaw: sub.customerName.trim() || 'Guest customer',
+      customerPhone: sub.phone?.trim() || undefined,
+      customerLang: sub.lang,
       source: 'public_link',
       transcript: sub.transcript,
       lines: sub.lines,
@@ -69,23 +74,28 @@ export class LocalDemoInbox implements InboxStore {
       channel.close();
     }
 
-    // Also post to /api/inbox/[slug] best-effort for server validation & cross-tab fallback
-    try {
-      await fetch(`/api/inbox/${encodeURIComponent(sub.slug)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: sub.customerName,
-          phone: sub.phone,
-          lang: sub.lang,
-          transcript: sub.transcript,
-          lines: sub.lines,
-          totalPaise: sub.totalPaise,
-          companyWebsite: sub.honeypot ?? '',
-        }),
-      });
-    } catch {
-      // Offline / demo safe
+    // Deliver through the server when the link names an inbox. Unlike the
+    // same-browser channel above, this is what reaches the owner's phone.
+    if (sub.inboxId && /^[0-9a-f]{32}$/.test(sub.inboxId)) {
+      try {
+        await fetch(`/api/inbox/${encodeURIComponent(sub.slug)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            inboxId: sub.inboxId,
+            clientOrderId: order.id,
+            name: sub.customerName,
+            phone: sub.phone,
+            lang: sub.lang,
+            transcript: sub.transcript,
+            lines: sub.lines,
+            totalPaise: sub.totalPaise,
+            companyWebsite: sub.honeypot ?? '',
+          }),
+        });
+      } catch {
+        // Offline: the same-browser copy above still reaches a local owner tab.
+      }
     }
 
     return order;
@@ -122,12 +132,15 @@ export class LocalDemoInbox implements InboxStore {
     };
   }
 
-  async pullPending(slug: string, sinceIso?: string): Promise<CustomerOrder[]> {
+  async pullPending(slug: string, sinceIso?: string, inboxKey?: string): Promise<CustomerOrder[]> {
     const local = readLocalQueue(slug);
     let remote: CustomerOrder[] = [];
     try {
+      if (!inboxKey) throw new Error('no inbox key');
       const qs = sinceIso ? `?since=${encodeURIComponent(sinceIso)}` : '';
-      const res = await fetch(`/api/inbox/${encodeURIComponent(slug)}${qs}`);
+      const res = await fetch(`/api/inbox/${encodeURIComponent(slug)}${qs}`, {
+        headers: { [INBOX_KEY_HEADER]: inboxKey },
+      });
       const json = (await res.json()) as { ok: boolean; data?: { orders: CustomerOrder[] } };
       if (json.ok && json.data?.orders) {
         remote = json.data.orders;

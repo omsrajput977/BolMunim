@@ -58,9 +58,13 @@ test.describe('Phase 3 E2E: Bol-Order Voice Notes, Delivery Settlement & Public 
     await completeOnboardingWithDemo(page);
     await page.goto('/order');
 
-    // Customer opens /order/sai-kirana in a second tab of same browser context
+    // Customer opens the shop's shared link (/order/sai-kirana?to=<inbox id>)
+    // in a second tab of the same browser context.
+    const link = page.getByTestId('public-order-link');
+    await expect(link).toHaveAttribute('href', /^\/order\/sai-kirana\?to=[0-9a-f]{32}$/);
+    const publicPath = (await link.getAttribute('href'))!;
     const publicPage = await context.newPage();
-    await publicPage.goto('/order/sai-kirana');
+    await publicPage.goto(publicPath);
     await publicPage.getByTestId('public-customer-name').fill('Rohan');
     await publicPage.getByTestId('public-order-transcript').fill('2 kilo chawal aur 1 Surf Excel');
     await expect(publicPage.getByTestId('public-parsed-lines')).toContainText('Chawal');

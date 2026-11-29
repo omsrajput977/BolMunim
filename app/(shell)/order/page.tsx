@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { getDb } from '@/db/schema';
+import { getPublicOrderPath } from '@/db/sync';
 import type { CustomerOrder, CustomerOrderStatus, Lang } from '@/db/types';
 import {
   assignCustomerOrderHelper,
@@ -39,6 +40,11 @@ export default function OrderPage() {
   const shops = useLiveQuery(() => db.shops.toArray(), [], []);
   const orders = useLiveQuery(() => db.customerOrders.toArray(), [], []);
   const customers = useLiveQuery(() => db.customers.toArray(), [], []);
+  const shopSlug = useLiveQuery(async () => (await db.shops.toArray())[0]?.slug, [], undefined);
+  const [publicOrderPath, setPublicOrderPath] = useState('');
+  useEffect(() => {
+    if (shopSlug) getPublicOrderPath(db, shopSlug).then(setPublicOrderPath).catch(() => undefined);
+  }, [db, shopSlug]);
   const items = useLiveQuery(() => db.items.toArray(), [], []);
   const helpers = useLiveQuery(() => db.helpers.toArray(), [], []);
   const entries = useLiveQuery(() => db.ledgerEntries.toArray(), [], []);
@@ -147,9 +153,15 @@ export default function OrderPage() {
   };
 
   const sharePublicUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}/order/${shop?.slug ?? 'sai-kirana'}`
-      : `/order/${shop?.slug ?? 'sai-kirana'}`;
+    typeof window !== 'undefined' ? `${window.location.origin}${publicOrderPath}` : publicOrderPath;
+
+  // wa.me wants country code + number. Prefer the saved customer's phone,
+  // then the phone typed on the public order page; else let WhatsApp ask.
+  const waNumberForOrder = (order: { customerId?: string; customerPhone?: string }) => {
+    const saved = customers.find((c) => c.id === order.customerId)?.phone;
+    const digits = (saved ?? order.customerPhone ?? '').replace(/\D/g, '');
+    return digits.length >= 10 ? `91${digits.slice(-10)}` : '';
+  };
 
   const shareWaHref = `https://wa.me/?text=${encodeURIComponent(
     `${shop?.name ?? 'BolMunim'} — Bolke order karein: ${sharePublicUrl}`
@@ -206,10 +218,11 @@ export default function OrderPage() {
         <div className="min-w-0">
           <div className="text-xs text-ink/75">Customer order link</div>
           <Link
-            href={`/order/${shop?.slug ?? 'sai-kirana'}`}
+            href={publicOrderPath}
+            data-testid="public-order-link"
             className="text-sm font-bold text-bahi-red underline truncate block"
           >
-            /order/{shop?.slug ?? 'sai-kirana'}
+            /order/{shop?.slug}
           </Link>
         </div>
         <a
@@ -604,7 +617,7 @@ export default function OrderPage() {
               {billPreview.text}
             </pre>
             <a
-              href={`https://wa.me/?text=${encodeURIComponent(billPreview.text)}`}
+              href={`https://wa.me/${waNumberForOrder(billPreview.order)}?text=${encodeURIComponent(billPreview.text)}`}
               target="_blank"
               rel="noopener noreferrer"
               className="w-full min-h-[56px] rounded-bahi bg-ok text-paper font-bold text-lg inline-flex items-center justify-center"

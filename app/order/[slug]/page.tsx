@@ -95,8 +95,13 @@ export default function PublicOrderPage() {
     setSubmitting(true);
     try {
       const store = createInboxStore(false);
+      const inboxId =
+        typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search).get('to') ?? undefined
+          : undefined;
       const order = await store.submitPublicOrder({
         slug,
+        inboxId,
         customerName: customerName.trim() || 'Customer',
         phone: phone.trim() || undefined,
         lang,

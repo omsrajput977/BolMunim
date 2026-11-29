@@ -25,7 +25,8 @@ import { reverseLedgerGroup } from '@/db/outbox';
 import { SttError, WebSpeechSttProvider } from '@/voice/webSpeechStt';
 import { WebSpeechTtsProvider, playSuccessChime } from '@/voice/webSpeechTts';
 import { clearLocalInboxQueue, createInboxStore } from '@/db/inboxStore';
-import { runSyncCycle } from '@/db/sync';
+import { getOrCreateInboxKey, runSyncCycle } from '@/db/sync';
+import { importPublicOrder } from '@/domain/order';
 import { parseWithRules } from '@/nlu/ruleParser';
 import { t } from '@/i18n';
 
@@ -140,35 +141,34 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     const store = createInboxStore(false);
 
-    const ingestOrders = async (slug: string, ordersToSave: Awaited<ReturnType<typeof store.pullPending>>) => {
+    const ingestOrders = async (slug: string, ordersToSave: unknown[]) => {
       if (ordersToSave.length === 0) return;
       let added = 0;
       for (const ord of ordersToSave) {
-        const exists = await db.customerOrders.get(ord.id);
-        if (!exists) {
-          await db.customerOrders.put(ord);
-          added++;
-        }
+        if (await importPublicOrder(db, ord)) added++;
       }
       clearLocalInboxQueue(
         slug,
-        ordersToSave.map((o) => o.id)
+        ordersToSave
+          .map((o) => (o && typeof o === 'object' ? (o as { id?: unknown }).id : undefined))
+          .filter((id): id is string => typeof id === 'string')
       );
       if (added > 0) {
         playSuccessChime();
       }
     };
 
-    db.shops.toArray().then((shops) => {
-      const slug = shops[0]?.slug ?? 'sai-kirana';
-      store.pullPending(slug).then((pending) => ingestOrders(slug, pending));
+    Promise.all([db.shops.toArray(), getOrCreateInboxKey(db)]).then(([shops, inboxKey]) => {
+      const slug = shops[0]?.slug;
+      if (!slug) return;
+      const pull = () =>
+        store.pullPending(slug, undefined, inboxKey).then((pending) => ingestOrders(slug, pending));
+      pull();
       unsubInbox = store.subscribe(slug, (ord) => {
         ingestOrders(slug, [ord]);
       });
       pollTimer = setInterval(() => {
-        if (navigator.onLine) {
-          store.pullPending(slug).then((pending) => ingestOrders(slug, pending));
-        }
+        if (navigator.onLine) pull();
       }, 10_000);
     });
 

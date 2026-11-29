@@ -1,41 +1,49 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { SYNC_TABLES, VAULT_HEADER } from '@/db/syncTables';
+import {
+  SECRET_PATTERN,
+  clientIp,
+  createRateLimiter,
+  getSupabaseConfig,
+  readCappedText,
+  sha256Hex,
+  supabaseHeaders,
+} from '@/server/security';
+import { getVaultMirror, type SyncMirrorRecord } from '../mirror';
+
+const MAX_BODY_BYTES = 2_000_000;
 
 const SyncItemSchema = z.object({
-  id: z.string().min(1),
-  table: z.string().min(1).max(60),
+  id: z.string().min(1).max(64),
+  table: z.enum(SYNC_TABLES),
   op: z.enum(['put', 'delete']),
-  payload: z.unknown(),
-  createdAt: z.string(),
+  payload: z.object({ id: z.string().min(1).max(64) }).passthrough(),
+  createdAt: z.string().max(40),
 });
 
 const PushBodySchema = z.object({
   items: z.array(SyncItemSchema).max(500),
 });
 
-export interface SyncMirrorRecord {
-  id: string;
-  table: string;
-  op: 'put' | 'delete';
-  payload: unknown;
-  syncedAt: string;
-}
-
-// Process-level idempotent mirror when Supabase keys aren't set
-const globalMirror = globalThis as unknown as {
-  __bolmunimSyncMirror?: Map<string, SyncMirrorRecord>;
-};
-function getMirror(): Map<string, SyncMirrorRecord> {
-  if (!globalMirror.__bolmunimSyncMirror) {
-    globalMirror.__bolmunimSyncMirror = new Map();
-  }
-  return globalMirror.__bolmunimSyncMirror;
-}
+const allow = createRateLimiter(60, 60_000);
 
 export async function POST(req: NextRequest) {
+  const vaultKey = req.headers.get(VAULT_HEADER) ?? '';
+  if (!SECRET_PATTERN.test(vaultKey)) {
+    return NextResponse.json({ ok: false, error: 'Missing or invalid backup code' }, { status: 401 });
+  }
+  if (!allow(clientIp(req))) {
+    return NextResponse.json({ ok: false, error: 'Too many requests' }, { status: 429 });
+  }
+
+  const raw = await readCappedText(req, MAX_BODY_BYTES);
+  if (raw === null) {
+    return NextResponse.json({ ok: false, error: 'Payload too large' }, { status: 413 });
+  }
   let body: unknown;
   try {
-    body = await req.json();
+    body = JSON.parse(raw);
   } catch {
     return NextResponse.json({ ok: false, error: 'Invalid JSON' }, { status: 400 });
   }
@@ -48,37 +56,23 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const vaultId = sha256Hex(vaultKey);
   const syncedAt = new Date().toISOString();
-  const mirror = getMirror();
-  const syncedIds: string[] = [];
+  const items = parsed.data.items;
+  const supabase = getSupabaseConfig();
 
-  for (const item of parsed.data.items) {
-    if (!mirror.has(item.id)) {
-      mirror.set(item.id, {
-        id: item.id,
-        table: item.table,
-        op: item.op,
-        payload: item.payload,
-        syncedAt,
-      });
-    }
-    syncedIds.push(item.id);
-  }
-
-  const supaUrl = process.env.SUPABASE_URL;
-  const supaKey = process.env.SUPABASE_ANON_KEY;
-  if (supaUrl && supaKey && parsed.data.items.length > 0) {
-    try {
-      await fetch(`${supaUrl}/rest/v1/sync_events`, {
+  if (supabase) {
+    if (items.length > 0) {
+      const res = await fetch(`${supabase.url}/rest/v1/sync_events?on_conflict=vault_id,id`, {
         method: 'POST',
+        signal: AbortSignal.timeout(10_000),
         headers: {
-          apikey: supaKey,
-          Authorization: `Bearer ${supaKey}`,
-          'Content-Type': 'application/json',
-          Prefer: 'resolution=ignore-duplicates',
+          ...supabaseHeaders(supabase.key),
+          Prefer: 'resolution=ignore-duplicates,return=minimal',
         },
         body: JSON.stringify(
-          parsed.data.items.map((it) => ({
+          items.map((it) => ({
+            vault_id: vaultId,
             id: it.id,
             table_name: it.table,
             op: it.op,
@@ -87,18 +81,37 @@ export async function POST(req: NextRequest) {
             synced_at: syncedAt,
           }))
         ),
-      });
-    } catch {
-      // Keep local mirror success if upstream temporarily unreachable
+      }).catch(() => null);
+      // Report failure so the client keeps its outbox and retries later.
+      if (!res || !res.ok) {
+        return NextResponse.json({ ok: false, error: 'Backup store unavailable' }, { status: 502 });
+      }
+    }
+  } else {
+    const mirror = getVaultMirror(vaultId);
+    if (!mirror) {
+      return NextResponse.json({ ok: false, error: 'Backup store full' }, { status: 507 });
+    }
+    for (const it of items) {
+      if (!mirror.has(it.id)) {
+        const rec: SyncMirrorRecord = {
+          id: it.id,
+          table: it.table,
+          op: it.op,
+          payload: it.payload,
+          syncedAt,
+        };
+        mirror.set(it.id, rec);
+      }
     }
   }
 
   return NextResponse.json({
     ok: true,
     data: {
-      syncedIds,
+      syncedIds: items.map((it) => it.id),
       syncedAt,
-      mode: supaUrl && supaKey ? 'supabase' : 'local-mirror',
+      mode: supabase ? 'supabase' : 'local-mirror',
     },
   });
 }

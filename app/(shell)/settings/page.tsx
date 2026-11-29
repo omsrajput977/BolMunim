@@ -9,6 +9,13 @@ import { clearAllDatabaseData, seedDatabase } from '@/data/seed';
 import type { Lang } from '@/db/types';
 import { SUPPORTED_LANGS, t } from '@/i18n';
 import { useVoice } from '@/ui/VoiceContext';
+import {
+  disableCloudSync,
+  enableCloudSync,
+  getVaultKey,
+  isValidVaultKey,
+  runSyncCycle,
+} from '@/db/sync';
 
 export default function SettingsPage() {
   const db = getDb();
@@ -32,6 +39,11 @@ export default function SettingsPage() {
   });
   const [newHelperName, setNewHelperName] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [backupCode, setBackupCode] = useState<string | null>(null);
+  const [showCode, setShowCode] = useState(false);
+  const [restoreInput, setRestoreInput] = useState('');
+  const [restoreMsg, setRestoreMsg] = useState<string | null>(null);
+  const [syncBusy, setSyncBusy] = useState(false);
 
   useEffect(() => {
     fetch('/api/health')
@@ -42,7 +54,43 @@ export default function SettingsPage() {
       .catch(() => undefined);
   }, []);
 
+  useEffect(() => {
+    getVaultKey(db).then(setBackupCode).catch(() => undefined);
+  }, [db, shops]);
+
   if (!shop) return null;
+
+  const handleToggleCloudSync = async (on: boolean) => {
+    setSyncBusy(true);
+    try {
+      if (on) {
+        setBackupCode(await enableCloudSync(db));
+        await runSyncCycle(db);
+      } else {
+        await disableCloudSync(db);
+        setShowCode(false);
+      }
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handleRestore = async () => {
+    const code = restoreInput.trim();
+    if (!isValidVaultKey(code)) {
+      setRestoreMsg(t(lang, 'sync.restore_invalid'));
+      return;
+    }
+    setSyncBusy(true);
+    try {
+      setBackupCode(await enableCloudSync(db, code));
+      const { pulled } = await runSyncCycle(db);
+      setRestoreMsg(t(lang, 'sync.restore_done', { count: pulled }));
+      setRestoreInput('');
+    } finally {
+      setSyncBusy(false);
+    }
+  };
 
   const updateShop = async (patch: Partial<typeof shop>) => {
     await putWithOutbox(db, 'shops', {
@@ -208,20 +256,78 @@ export default function SettingsPage() {
           />
         </label>
 
-        <label className="flex items-center justify-between gap-3 cursor-pointer pt-2 border-t border-rule">
-          <div>
-            <div className="font-bold">Opt-in cloud backup sync</div>
-            <div className="text-sm text-ink/75">
-              Data stays on device by default. Enable to sync backup when Supabase is configured.
+        <div className="pt-2 border-t border-rule space-y-3" data-testid="cloud-backup-section">
+          <label className="flex items-center justify-between gap-3 cursor-pointer">
+            <div>
+              <div className="font-bold">{t(lang, 'sync.title')}</div>
+              <div className="text-sm text-ink/75">{t(lang, 'sync.consent_body')}</div>
             </div>
+            <input
+              type="checkbox"
+              data-testid="cloud-sync-toggle"
+              checked={Boolean(shop.settings.cloudSyncConsent)}
+              disabled={syncBusy}
+              onChange={(e) => handleToggleCloudSync(e.target.checked)}
+              className="w-6 h-6 accent-bahi-red shrink-0"
+            />
+          </label>
+
+          {shop.settings.cloudSyncConsent && backupCode && (
+            <div className="rounded-bahi border border-rule bg-white p-3 space-y-2">
+              <div className="font-bold">{t(lang, 'sync.backup_code')}</div>
+              <p className="text-sm text-ink/75">{t(lang, 'sync.backup_code_help')}</p>
+              {showCode ? (
+                <code
+                  data-testid="backup-code"
+                  className="block break-all rounded-bahi bg-paper border border-rule p-2 text-sm"
+                >
+                  {backupCode}
+                </code>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowCode(true)}
+                  className="min-h-[48px] px-3 rounded-bahi border border-ink font-bold"
+                >
+                  {t(lang, 'sync.show_code')}
+                </button>
+              )}
+              {!health.supabase && (
+                <p className="text-sm text-warn">{t(lang, 'sync.server_note')}</p>
+              )}
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <label className="block">
+              <span className="block text-sm font-bold mb-1">{t(lang, 'sync.restore_label')}</span>
+              <input
+                type="text"
+                value={restoreInput}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(e) => {
+                  setRestoreInput(e.target.value);
+                  setRestoreMsg(null);
+                }}
+                className="w-full min-h-[48px] px-3 rounded-bahi border border-rule bg-white"
+              />
+            </label>
+            <button
+              type="button"
+              disabled={syncBusy || restoreInput.trim().length === 0}
+              onClick={handleRestore}
+              className="min-h-[48px] px-3 rounded-bahi bg-ink text-paper font-bold disabled:opacity-50"
+            >
+              {t(lang, 'sync.restore_button')}
+            </button>
+            {restoreMsg && (
+              <p className="text-sm" role="status">
+                {restoreMsg}
+              </p>
+            )}
           </div>
-          <input
-            type="checkbox"
-            checked={Boolean(shop.settings.cloudSyncConsent)}
-            onChange={(e) => updateSettings({ cloudSyncConsent: e.target.checked })}
-            className="w-6 h-6 accent-bahi-red shrink-0"
-          />
-        </label>
+        </div>
 
         <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-rule">
           <label className="block">
