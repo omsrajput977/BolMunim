@@ -153,7 +153,7 @@ describe('Phase 1: NLU, Number Words, Fuzzy Resolver, Golden 1-17 & 38-44, and D
     expect(p39.intents[0].slots.amendmentAmountPaise).toBe(30000);
 
     // Case 41, 42, 43 via Dialogue state machine
-    let snap = createInitialDialogueSnapshot();
+    const snap = createInitialDialogueSnapshot();
 
     // 41: high amount (> 10,000)
     const t41 = await processTranscriptTurn(db, snap, 'Sharma ji ke 15000 udhaar', {

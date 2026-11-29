@@ -120,7 +120,6 @@ export function computeCustomerFifoAgeing(
 
   const unpaidSlices: UnpaidCreditSlice[] = [];
   let overduePaise = 0;
-  let balancePaise = 0;
 
   let clearedCount = 0;
   let clearedWithin14 = 0;
@@ -133,7 +132,6 @@ export function computeCustomerFifoAgeing(
       if (isOverdue) {
         overduePaise += c.remainingPaise;
       }
-      balancePaise += c.remainingPaise;
       unpaidSlices.push({
         entryId: c.entry.id,
         at: c.entry.at,

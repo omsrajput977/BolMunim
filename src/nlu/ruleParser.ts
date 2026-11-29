@@ -17,16 +17,6 @@ export interface RuleParserContext {
   today?: Date;
 }
 
-const WEEKDAYS = [
-  'sunday',
-  'monday',
-  'tuesday',
-  'wednesday',
-  'thursday',
-  'friday',
-  'saturday',
-];
-
 const WEEKDAY_ALIASES: Record<string, number> = {
   sunday: 0, raviwar: 0, itwar: 0,
   monday: 1, somwar: 1, somvar: 1,
