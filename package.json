@@ -12,7 +12,8 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "test:e2e:prod": "E2E_PROD=1 playwright test",
-    "check": "npm run typecheck && npm run lint && npm test"
+    "check": "npm run typecheck && npm run lint && npm test",
+    "readme:art": "node scripts/readme-art.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

@@ -1,11 +1,19 @@
-# BolMunim — बोलमुनीम
+<div align="center">
+
+<img src="docs/readme/hero.svg" alt="BolMunim — बोलमुनीम. Bolo, aur dukaan ka poora hisaab ho jaye. A voice-first, offline-first operating system for India's kirana stores." width="100%" />
 
 [![CI](https://github.com/omsrajput977/BolMunim/actions/workflows/ci.yml/badge.svg)](https://github.com/omsrajput977/BolMunim/actions/workflows/ci.yml)
 
+Built for the **India Runs on Voice** hackathon · **Small Business** track
+
+[**One turn, live**](#one-voice-turn-live) · [**Screens**](#product-tour-360-px-mobile-first-pwa) · [**Modules**](#five-modules-one-shared-ledger) · [**Architecture**](#system-architecture) · [**Dialogue**](#the-dialogue-manager) · [**Privacy**](#private-by-default-shop-by-shop) · [**Run it**](#quick-start--configuration)
+
+</div>
+
+---
+
 > **Bolo, aur dukaan ka poora hisaab ho jaye.**
 > A voice-first, offline-first operating system for India's neighbourhood **kirana** stores — running credit (*udhaar*), collections (*vasooli*), stock, customer voice orders, and daily accounts (*hisaab*) from one append-only ledger.
-
-Built for the **India Runs on Voice** hackathon (**Small Business** track).
 
 <p align="center">
   <img src="docs/images/hero-kirana.jpg" alt="Kirana shopkeeper using BolMunim at the counter beside a traditional red Bahi Khata ledger" width="100%" />
@@ -15,7 +23,17 @@ A kirana owner works standing up for 12+ hours with hands busy weighing goods an
 
 ---
 
-## Visual Product Tour (360 px Mobile-First PWA)
+## One voice turn, live
+
+<p align="center">
+  <img src="docs/readme/voice-turn.svg" alt="Animated walkthrough of one voice turn: the owner says 'Sharma ji ke 350 udhaar likho', sees a live transcript, gets a read-back of ₹350 with a warning that Sharma ji already owes ₹500 for 12 days, says haan, and the entry is saved with a 10-second undo." width="100%" />
+</p>
+
+Nothing is written until the owner hears the read-back and says *"haan"*. Every entry can be undone for 10 seconds, and undo writes a reversal instead of deleting anything.
+
+---
+
+## Product Tour (360 px Mobile-First PWA)
 
 All screens below were captured directly from the live BolMunim build at **360 × 780 px** (low-end Android viewport target).
 
@@ -35,6 +53,37 @@ All screens below were captured directly from the live BolMunim build at **360 �
 
 ---
 
+## Five Modules, One Shared Ledger
+
+<p align="center">
+  <img src="docs/readme/modules.svg" alt="Animated: the sentence 'Gupta ji ko 2 kilo cheeni udhaar, 90 rupaye' lights up Bol-Khata (+₹90 credit), Bol-Vasooli, Bol-Stock (−2 kg sugar) and Bol-Hisaab, and both entries land in one shared append-only ledger." width="100%" />
+</p>
+
+| Module | Route | Core Capabilities |
+| :--- | :--- | :--- |
+| **Bol-Khata** | [`/`](<app/(shell)/page.tsx>), [`/customers/[id]`](<app/(shell)/customers/[id]/page.tsx>) | Voice *udhaar*, cash/UPI repayments (*"Paisa aa gaya?"*), itemised sales (auto-deducting stock), shop expenses, personal withdrawals, staff advances/attendance (`Helpers`), customer statements, stamp animation, 10s Undo, and full reversal history. |
+| **Bol-Vasooli** | [`/vasooli`](<app/(shell)/vasooli/page.tsx>) | Receivables dashboard, FIFO credit ageing (`computeCustomerFifoAgeing`), 0–100 repayment trust score (`green`/`amber`/`red`/`new`), multi-language WhatsApp reminder previews with Tone 1/Tone 2 escalation, quiet hours, weekly frequency caps, promises-to-pay, credit limits, and write-offs. |
+| **Bol-Stock** | [`/stock`](<app/(shell)/stock/page.tsx>) | Automatic stock movements on sales/orders/deliveries, count checks with shrinkage detection, unknown-vs-zero stock tracking, expiry batch alerts, dead-stock cash lockup, weekly missed-demand ranking, supplier price comparisons, buy-X-get-Y schemes, one-tap reorder, delivery mismatch tracking, and supplier payments. |
+| **Bol-Order** | [`/order`](<app/(shell)/order/page.tsx>), [`/order/[slug]`](<app/order/[slug]/page.tsx>), [`/shop/qr`](app/shop/qr/page.tsx) | Customer voice-note inbox (live audio upload via `/api/stt-file` or transcript), public ordering web link + printable QR poster, automatic catalogue pricing + stock reservation on confirm (preventing double deduction), helper assignment, delivery board, bill previews, reorder & owner-confirmed festival nudges. |
+| **Bol-Hisaab** | [`/hisaab`](<app/(shell)/hisaab/page.tsx>) | Spoken profit, sales, top items, peak hours & expenses; pure inline SVG charts; progressive purchase-cost capture; guided or one-shot voice Day Close with cash/UPI variance; margin-based pricing advice; GST summary, B2B invoice, Financial Passport (`Print / PDF`); licence renewal reminders & morning briefing (*"Aaj ka hisaab shuru"*). |
+
+### Sample Voice Commands (Hindi, Hinglish & Regional Languages)
+
+| What you say | Module | What BolMunim does |
+| :--- | :--- | :--- |
+| `Aaj ka hisaab shuru` | Briefing | Speaks pending dues, overdue count, low stock, 2-day expiries & upcoming licences |
+| `Sharma ji ke 350 udhaar likho` | Khata | Reads back `₹350`, confirms, updates Sharma ji balance & shows 10s Undo |
+| `Gupta ji ko 2 kilo cheeni udhaar di 90 rupaye` | Khata + Stock | Records ₹90 credit, subtracts 2 kg *Cheeni* stock & adds customer purchase history |
+| `Sharma ji ne 200 diye aur Verma ji ke 100 udhaar likho` | Multi-Intent | Splits safely into two actions and walks through each confirmation sequentially |
+| `7 din se zyada baaki walon ko yaad dilao` | Vasooli | Generates polite Tone 1/2 WhatsApp drafts in each customer's preferred language |
+| `Maggi khatam` / `Ramesh ko 5 bag atta ka order bhejo` | Stock | Flags low stock and drafts supplier WhatsApp order with active scheme hints |
+| `Aaj ka profit kitna` | Hisaab | Answers spoken net/gross profit and flags % of sales missing cost prices |
+| `Din ka hisaab band karo cash 4200 UPI 6100` | Hisaab | Reconciles cash/UPI totals, highlights cash diff & unverified UPI receipts |
+
+*(Tapping any phrase on [`/help`](<app/(shell)/help/page.tsx>) simulates speaking it immediately.)*
+
+---
+
 ## System Architecture
 
 BolMunim is designed around four invariants:
@@ -43,7 +92,14 @@ BolMunim is designed around four invariants:
 3. **LLM understands; templates speak:** Free-form NLU is strictly isolated to `ParseResult` JSON extraction. Every spoken reply and WhatsApp message is rendered deterministically from verified `src/i18n/{hi,en,ta,kn,mr}.json` templates.
 4. **Confirm before write:** Every ledger mutation passes through risk validation and explicit owner confirmation (`AWAITING_CONFIRM`), whereas read queries answer immediately.
 
-### 1. End-to-End Voice & Application Architecture
+### End-to-End Voice & Application Architecture
+
+<p align="center">
+  <img src="docs/readme/architecture.svg" alt="Animated architecture: speech, offline audio or typed text goes through the normaliser and rule parser (with an optional LLM parse), the resolver and the dialogue manager, then into the five modules and the IndexedDB ledger; replies come from templates; backup to Supabase is optional." width="100%" />
+</p>
+
+<details>
+<summary><b>Same flow as a Mermaid diagram</b> (text, searchable, editable)</summary>
 
 ```mermaid
 flowchart TD
@@ -72,9 +128,18 @@ flowchart TD
     SyncApi -.-> Supabase[("Supabase Postgres (RLS Enabled, Service Role Only)")]
 ```
 
-### 2. Understanding Pipeline & Dialogue State Machine
+</details>
+
+### The Dialogue Manager
 
 Every voice turn flows through deterministic normalisation first so common Hindi/Hinglish commands complete without any network round-trip. Multi-action sentences (for example, *"Sharma ji ne 200 diye aur Verma ji ke 100 udhaar likho"*) are split by `splitIntoClauses()` only when the left clause ends in an action verb, then confirmed sequentially so one *"haan"* never commits a hidden second risk warning.
+
+<p align="center">
+  <img src="docs/readme/state-machine.svg" alt="Animated state machine: Idle, Listening, Understanding, Read-back (AWAITING_CONFIRM) and the Undo window form the main loop; Answering, Asking for a detail and Which one? are side states. A dot walks through one turn while captions explain each step." width="100%" />
+</p>
+
+<details>
+<summary><b>Same state machine as a Mermaid diagram</b></summary>
 
 ```mermaid
 stateDiagram-v2
@@ -100,6 +165,10 @@ stateDiagram-v2
     ERROR --> IDLE: Retry mic / Quick Entry (opens on 2nd error)
 ```
 
+</details>
+
+Unclear or empty speech goes to `ERROR`: the app asks again, and a second miss opens the typing box.
+
 **Built-in Risk & Safety Guards before Ledger Commit:**
 - **`credit_warning`**: Alerts when adding credit to an overdue customer, a `red`-tier customer, or an order exceeding `creditLimitPaise`.
 - **`high_amount`**: Forces explicit second review above threshold (`₹10,000` default, configurable in Settings) and renders the amount in words (`numberToWords`).
@@ -107,9 +176,16 @@ stateDiagram-v2
 - **`payment_exceeds`**: Offers either capping repayment to current balance or keeping the full payment amount.
 - **`upi_verify`**: Flags UPI receipts for later verification (*"Paisa aa gaya?"*) and highlights unverified UPI totals at Day Close.
 
-### 3. Opt-In Cloud Backup & Key-Addressed Order Inbox
+### Private by Default, Shop by Shop
 
 By default, BolMunim works **100% locally** (`On this phone only`). Cloud features require explicit owner consent and use cryptographic separation so no shop can ever read another shop's backup or orders:
+
+<p align="center">
+  <img src="docs/readme/security.svg" alt="Animated: cloud backup sends rows with the backup code; the server hashes the code into a vault id and stores rows only under that id. Customer orders go to a public inbox addressed by an inbox id; only the owner, holding the inbox key, can read them." width="100%" />
+</p>
+
+<details>
+<summary><b>Same flows as a Mermaid sequence diagram</b></summary>
 
 ```mermaid
 sequenceDiagram
@@ -131,32 +207,7 @@ sequenceDiagram
     O->>O: Re-price items from local catalogue (ignores client totals/prices)
 ```
 
----
-
-## Five Modules, One Shared Ledger
-
-| Module | Route | Core Capabilities |
-| :--- | :--- | :--- |
-| **Bol-Khata** | [`/`](<app/(shell)/page.tsx>), [`/customers/[id]`](<app/(shell)/customers/[id]/page.tsx>) | Voice *udhaar*, cash/UPI repayments (*"Paisa aa gaya?"*), itemised sales (auto-deducting stock), shop expenses, personal withdrawals, staff advances/attendance (`Helpers`), customer statements, stamp animation, 10s Undo, and full reversal history. |
-| **Bol-Vasooli** | [`/vasooli`](<app/(shell)/vasooli/page.tsx>) | Receivables dashboard, FIFO credit ageing (`computeCustomerFifoAgeing`), 0–100 repayment trust score (`green`/`amber`/`red`/`new`), multi-language WhatsApp reminder previews with Tone 1/Tone 2 escalation, quiet hours, weekly frequency caps, promises-to-pay, credit limits, and write-offs. |
-| **Bol-Stock** | [`/stock`](<app/(shell)/stock/page.tsx>) | Automatic stock movements on sales/orders/deliveries, count checks with shrinkage detection, unknown-vs-zero stock tracking, expiry batch alerts, dead-stock cash lockup, weekly missed-demand ranking, supplier price comparisons, buy-X-get-Y schemes, one-tap reorder, delivery mismatch tracking, and supplier payments. |
-| **Bol-Order** | [`/order`](<app/(shell)/order/page.tsx>), [`/order/[slug]`](<app/order/[slug]/page.tsx>), [`/shop/qr`](app/shop/qr/page.tsx) | Customer voice-note inbox (live audio upload via `/api/stt-file` or transcript), public ordering web link + printable QR poster, automatic catalogue pricing + stock reservation on confirm (preventing double deduction), helper assignment, delivery board, bill previews, reorder & owner-confirmed festival nudges. |
-| **Bol-Hisaab** | [`/hisaab`](<app/(shell)/hisaab/page.tsx>) | Spoken profit, sales, top items, peak hours & expenses; pure inline SVG charts; progressive purchase-cost capture; guided or one-shot voice Day Close with cash/UPI variance; margin-based pricing advice; GST summary, B2B invoice, Financial Passport (`Print / PDF`); licence renewal reminders & morning briefing (*"Aaj ka hisaab shuru"*). |
-
-### Sample Voice Commands (Hindi, Hinglish & Regional Languages)
-
-| What you say | Module | What BolMunim does |
-| :--- | :--- | :--- |
-| `Aaj ka hisaab shuru` | Briefing | Speaks pending dues, overdue count, low stock, 2-day expiries & upcoming licences |
-| `Sharma ji ke 350 udhaar likho` | Khata | Reads back `₹350`, confirms, updates Sharma ji balance & shows 10s Undo |
-| `Gupta ji ko 2 kilo cheeni udhaar di 90 rupaye` | Khata + Stock | Records ₹90 credit, subtracts 2 kg *Cheeni* stock & adds customer purchase history |
-| `Sharma ji ne 200 diye aur Verma ji ke 100 udhaar likho` | Multi-Intent | Splits safely into two actions and walks through each confirmation sequentially |
-| `7 din se zyada baaki walon ko yaad dilao` | Vasooli | Generates polite Tone 1/2 WhatsApp drafts in each customer's preferred language |
-| `Maggi khatam` / `Ramesh ko 5 bag atta ka order bhejo` | Stock | Flags low stock and drafts supplier WhatsApp order with active scheme hints |
-| `Aaj ka profit kitna` | Hisaab | Answers spoken net/gross profit and flags % of sales missing cost prices |
-| `Din ka hisaab band karo cash 4200 UPI 6100` | Hisaab | Reconciles cash/UPI totals, highlights cash diff & unverified UPI receipts |
-
-*(Tapping any phrase on [`/help`](<app/(shell)/help/page.tsx>) simulates speaking it immediately.)*
+</details>
 
 ---
 
@@ -215,9 +266,10 @@ BolMunim/
 │   ├── ui/                       # AppShell, VoiceContext, VoiceOverlays, TrustBadge, SVG Icons
 │   └── data/                     # Deterministic PRNG seed engine (seed=42), synonyms.json, festivals.json
 ├── prompts/parse.system.md       # System prompt & slot rules for /api/parse
+├── scripts/readme-art.mjs        # Generates the animated README diagrams in docs/readme/
 ├── supabase/migrations/          # 0001_bolmunim_init.sql (sync_events & public_orders with RLS)
 ├── tests/                        # Vitest suites (12 files, 42 tests + 44 golden utterances) & Playwright 360px E2E
-└── docs/                         # Spec, DECISIONS.md, IMPLEMENTATION_STATUS.md & README screenshots
+└── docs/                         # Spec, DECISIONS.md, IMPLEMENTATION_STATUS.md, screenshots & README diagrams
 ```
 
 ---
@@ -276,7 +328,10 @@ npm run check          # TypeScript (tsc --noEmit) + ESLint (--max-warnings 0) +
 npm run build          # Production build (Home route first-load JS: 196 KB <= 200 KB budget)
 npm run test:e2e       # Playwright 360x780 E2E suite against dev server (set E2E_PORT if :3000 is busy)
 npm run test:e2e:prod  # Playwright 360x780 E2E suite against next start (mirrors CI)
+npm run readme:art     # Rebuild the animated diagrams in docs/readme/
 ```
+
+The README diagrams are plain animated SVG, generated from [`scripts/readme-art.mjs`](scripts/readme-art.mjs). GitHub plays them inside `<img>` with no JavaScript; viewers who ask their system for reduced motion get still frames.
 
 ---
 
