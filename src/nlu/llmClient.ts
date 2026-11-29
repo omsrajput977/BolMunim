@@ -5,6 +5,7 @@ import type { ParseResult } from '@/db/types';
 import type { LlmParseRequest, LlmProvider } from '@/voice/types';
 import { normalizeParsedResultSlots, ParseResultSchema } from './schema';
 import { parseWithRules } from './ruleParser';
+import { PARSE_RESULT_JSON_SCHEMA } from './llmSchema';
 import type Anthropic from '@anthropic-ai/sdk';
 import { callAnthropicParse, createAnthropicClient } from './anthropicParser';
 
@@ -44,7 +45,40 @@ function extractJsonBlock(raw: string): string {
   return trimmed;
 }
 
-/** OpenAI and Gemini over plain HTTP; Anthropic goes through anthropicParser.ts (official SDK). */
+async function callOpenAiCompatibleChat(config: {
+  url: string;
+  label: string;
+  apiKey: string;
+  model: string;
+  systemPrompt: string;
+  userPayload: string;
+  signal: AbortSignal;
+}): Promise<string> {
+  const res = await fetch(config.url, {
+    method: 'POST',
+    signal: config.signal,
+    headers: {
+      Authorization: `Bearer ${config.apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: config.model,
+      temperature: 0,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: config.systemPrompt },
+        { role: 'user', content: config.userPayload },
+      ],
+    }),
+  });
+  if (!res.ok) throw new Error(`${config.label} HTTP ${res.status}`);
+  const json = (await res.json()) as {
+    choices?: { message?: { content?: string } }[];
+  };
+  return json.choices?.[0]?.message?.content ?? '';
+}
+
+/** OpenAI, Groq, and Gemini over plain HTTP; Anthropic goes through anthropicParser.ts (official SDK). */
 async function callUpstreamLlm(
   providerName: string,
   apiKey: string,
@@ -54,45 +88,39 @@ async function callUpstreamLlm(
 ): Promise<string> {
   const signal = AbortSignal.timeout(8000);
 
-  if (providerName === 'openai') {
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
+  if (providerName === 'openai' || providerName === 'groq') {
+    const isGroq = providerName === 'groq';
+    return callOpenAiCompatibleChat({
+      url: isGroq
+        ? 'https://api.groq.com/openai/v1/chat/completions'
+        : 'https://api.openai.com/v1/chat/completions',
+      label: isGroq ? 'Groq' : 'OpenAI',
+      apiKey,
+      model: model || (isGroq ? 'llama-3.3-70b-versatile' : 'gpt-4o-mini'),
+      systemPrompt,
+      userPayload,
       signal,
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: model || 'gpt-4o-mini',
-        temperature: 0,
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPayload },
-        ],
-      }),
     });
-    if (!res.ok) throw new Error(`OpenAI HTTP ${res.status}`);
-    const json = (await res.json()) as {
-      choices?: { message?: { content?: string } }[];
-    };
-    return json.choices?.[0]?.message?.content ?? '';
   }
 
   if (providerName === 'gemini') {
-    const chosenModel = model || 'gemini-2.0-flash';
+    const chosenModel = model || 'gemini-2.5-flash';
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chosenModel)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chosenModel)}:generateContent`,
       {
         method: 'POST',
         signal,
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: systemPrompt }] },
           contents: [{ role: 'user', parts: [{ text: userPayload }] }],
           generationConfig: {
             temperature: 0,
             responseMimeType: 'application/json',
+            responseJsonSchema: PARSE_RESULT_JSON_SCHEMA,
           },
         }),
       }

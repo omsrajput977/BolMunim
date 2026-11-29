@@ -108,7 +108,9 @@
     "yes_received": "Yes, received",
     "no_pending": "Not yet",
     "keep_actual": "Save full as advance",
-    "limit_to_balance": "Only due amount"
+    "limit_to_balance": "Only due amount",
+    "speak_reply": "Speak reply",
+    "edit_amount": "Edit ₹"
   },
   "undo": {
     "button": "Undo",
@@ -316,7 +318,8 @@
     "ordered_qty": "ordered {qty} {unit}",
     "confirm_receipt": "Confirm",
     "pay_amount": "Amount paid (₹)",
-    "pay": "Record"
+    "pay": "Record",
+    "all_stock": "All stock"
   },
   "order": {
     "status": {

@@ -165,10 +165,10 @@ export interface ParsedItemLine {
 const KNOWN_UNITS = [
   'kg', 'kilo', 'kilos', 'kilogram', 'kilograms',
   'g', 'gm', 'gms', 'gram', 'grams',
-  'l', 'ltr', 'ltrs', 'litre', 'litres', 'liter', 'liters',
+  'l', 'ltr', 'ltrs', 'litre', 'litres', 'liter', 'liters', 'litar',
   'ml', 'millilitre', 'milliliter',
-  'packet', 'packets', 'pkt', 'pkts', 'puda',
-  'pcs', 'pc', 'piece', 'pieces', 'nag',
+  'packet', 'packets', 'paiket', 'pkt', 'pkts', 'puda',
+  'pcs', 'pc', 'pis', 'piece', 'pieces', 'nag',
   'bag', 'bags', 'bora', 'bori', 'katta',
   'dozen', 'darjan', 'darzan',
   'box', 'boxes', 'dabba', 'peti',
@@ -335,7 +335,11 @@ function parseSingleClause(
   const today = context?.today ?? new Date();
 
   // 1. Short confirmation / control utterances
-  if (/^(haan|ha|han|yes|sahi|sahi hai|theek hai|thik hai|ok|okay|bilkul|kar do|likh do)$/.test(norm)) {
+  if (
+    /^(haan|ha|han|yes|yes please|haan ji|han ji|ji haan|ji han|sahi|sahi hai|bilkul sahi|theek hai|thik hai|ok|okay|bilkul|kar do|kar dijiye|likh do|likh dijiye|haan likh do)$/.test(
+      norm
+    )
+  ) {
     return { type: 'CONFIRM_YES', confidence: 0.98, slots: {} };
   }
 
@@ -350,10 +354,10 @@ function parseSingleClause(
     };
   }
 
-  if (/^(nahi|na|no|galat|mat)$/.test(norm)) {
+  if (/^(nahi|na|no|galat|mat|nahi ji)$/.test(norm)) {
     return { type: 'CONFIRM_NO', confidence: 0.98, slots: {} };
   }
-  if (/^(cancel|rehne do|chhodo|band karo)$/.test(norm)) {
+  if (/^(cancel|cancel karo|rehne do|chhodo|band karo)$/.test(norm)) {
     return { type: 'CANCEL', confidence: 0.96, slots: {} };
   }
   if (/^(undo|wapas|wapas lo)$/.test(norm)) {

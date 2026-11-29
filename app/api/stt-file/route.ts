@@ -7,6 +7,29 @@ const LangFieldSchema = z.enum(['hi', 'en', 'ta', 'kn', 'mr']).default('hi');
 
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 MB (~60s max compressed audio)
 
+async function callOpenAiCompatibleStt(config: {
+  url: string;
+  label: string;
+  model: string;
+  audio: Blob;
+  lang: Lang;
+  apiKey: string;
+}): Promise<string> {
+  const upstreamForm = new FormData();
+  upstreamForm.append('file', config.audio, 'voice.webm');
+  upstreamForm.append('model', config.model);
+  upstreamForm.append('language', config.lang);
+  const res = await fetch(config.url, {
+    method: 'POST',
+    signal: AbortSignal.timeout(15_000),
+    headers: { Authorization: `Bearer ${config.apiKey}` },
+    body: upstreamForm,
+  });
+  if (!res.ok) throw new Error(`${config.label} STT HTTP ${res.status}`);
+  const json = (await res.json()) as { text?: string };
+  return json.text ?? '';
+}
+
 export async function POST(req: NextRequest) {
   let formData: FormData;
   try {
@@ -69,22 +92,33 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (provider === 'groq') {
+      const transcript = await callOpenAiCompatibleStt({
+        url: 'https://api.groq.com/openai/v1/audio/transcriptions',
+        label: 'Groq',
+        model: 'whisper-large-v3-turbo',
+        audio,
+        lang,
+        apiKey,
+      });
+      return NextResponse.json({
+        ok: true,
+        data: { transcript, confidence: 0.85 },
+      });
+    }
+
     // Default: OpenAI Whisper compatible endpoint
-    const upstreamForm = new FormData();
-    upstreamForm.append('file', audio, 'voice.webm');
-    upstreamForm.append('model', 'whisper-1');
-    upstreamForm.append('language', lang);
-    const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-      method: 'POST',
-      signal: AbortSignal.timeout(15_000),
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: upstreamForm,
+    const transcript = await callOpenAiCompatibleStt({
+      url: 'https://api.openai.com/v1/audio/transcriptions',
+      label: 'Whisper',
+      model: 'whisper-1',
+      audio,
+      lang,
+      apiKey,
     });
-    if (!res.ok) throw new Error(`Whisper STT HTTP ${res.status}`);
-    const json = (await res.json()) as { text?: string };
     return NextResponse.json({
       ok: true,
-      data: { transcript: json.text ?? '', confidence: 0.85 },
+      data: { transcript, confidence: 0.85 },
     });
   } catch (err) {
     return NextResponse.json(

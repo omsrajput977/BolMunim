@@ -189,7 +189,9 @@ export default function StockPage() {
 
           {lowItems.length > 0 && (
             <div className="space-y-2" data-testid="low-stock-list">
-              <h3 className="text-lg font-bold text-bad">Kam hai ({lowItems.length})</h3>
+              <h3 className="text-lg font-bold text-bad">
+                {t(lang, 'stock.tab_low')} ({lowItems.length})
+              </h3>
               {lowItems.map((s) => (
                 <button
                   key={s.item.id}
@@ -215,7 +217,9 @@ export default function StockPage() {
           )}
 
           <div className="space-y-2">
-            <h3 className="text-lg font-bold">All stock ({otherItems.length})</h3>
+            <h3 className="text-lg font-bold">
+              {t(lang, 'stock.all_stock')} ({otherItems.length})
+            </h3>
             <div className="ruled-paper border-t border-rule">
               {otherItems.map((s) => (
                 <button

@@ -109,3 +109,10 @@ This document records implementation choices made where the specification allows
 
 30. **Destructive actions need the shop name (`app/(shell)/settings/page.tsx`)**
     - "Delete all" and "Load demo data" (which replaces real records) need the shop name typed or dictated, then a tap: the spec's spoken-plus-tapped confirmation without relying on the global mic, which would route the words to the dialogue manager. Helpers cannot see export or delete.
+
+31. **Pre-filled edit UX and paused 8s confirmation timer (`src/ui/VoiceContext.tsx`, `src/ui/VoiceOverlays.tsx`)**
+    - Opening `"Type what I said"` from the confirmation sheet or an unclear-voice error pre-fills the last recognized transcript, and tapping **Edit ₹** lets the owner change the rupee amount through the same `"nahi <amount>"` amendment flow (re-evaluating risk rules and word readouts). Entering either edit mode pauses the 8-second auto-cancel timer until editing finishes.
+
+32. **Devanagari loanword canonicalization & free-tier AI parity (`src/nlu/normaliser.ts`, `src/nlu/llmClient.ts`, `app/api/stt-file/route.ts`)**
+    - Common Chrome `hi-IN` Devanagari spellings (`रुपए`, `पैकेट`, `ऑर्डर`, `स्टॉक`, `यूपीआई`, `कैंसिल`, `हाँ जी`) map cleanly to rule tokens before phonetic transliteration.
+    - Alongside Anthropic's structured SDK path, Google Gemini (`x-goog-api-key`, `gemini-2.5-flash`) enforces `PARSE_RESULT_JSON_SCHEMA`, and Groq (`llama-3.3-70b-versatile` for `/api/parse`, `whisper-large-v3-turbo` for `/api/stt-file`) provides recurring free-tier parity without duplicating OpenAI-compatible clients.

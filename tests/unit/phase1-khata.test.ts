@@ -31,10 +31,29 @@ describe('Phase 1: NLU, Number Words, Fuzzy Resolver, Golden 1-17 & 38-44, and D
     expect(normalizeQtyAndUnit(500, 'gram')).toEqual({ qty: 500, unit: 'g' });
     expect(normalizeQtyAndUnit(1.5, 'kilo')).toEqual({ qty: 1.5, unit: 'kg' });
 
-    // Devanagari equivalence
+    // Devanagari equivalence & live Chrome hi-IN loanwords
     const devNorm = normalizeUtterance('शर्मा जी के ३५० रुपये उधार लिखो');
     expect(devNorm.normalized).toContain('350');
-    expect(devNorm.normalized).toContain('udhar');
+    expect(devNorm.normalized).toContain('udhaar');
+
+    const devSale = parseWithRules('शर्मा जी को २ पैकेट मैगी उधार दी ९० रुपए', 'hi');
+    expect(devSale.intents[0].type).toBe('ADD_CREDIT');
+    expect(devSale.intents[0].slots.customer).toBe('Sharma ji');
+    expect(devSale.intents[0].slots.amountPaise).toBe(9000);
+    expect((devSale.intents[0].slots.items as { name: string; qty: number; unit: string }[])[0]).toMatchObject({
+      name: 'Maggi',
+      qty: 2,
+      unit: 'packet',
+    });
+
+    const devUpi = parseWithRules('वर्मा जी ने १५० यूपीआई से भेजे', 'hi');
+    expect(devUpi.intents[0].type).toBe('RECORD_PAYMENT');
+    expect(devUpi.intents[0].slots.amountPaise).toBe(15000);
+    expect(devUpi.intents[0].slots.mode).toBe('upi');
+
+    expect(parseWithRules('हां जी', 'hi').intents[0].type).toBe('CONFIRM_YES');
+    expect(parseWithRules('जी हां', 'hi').intents[0].type).toBe('CONFIRM_YES');
+    expect(parseWithRules('कैंसिल', 'hi').intents[0].type).toBe('CANCEL');
   });
 
   it('passes Golden Utterances 1 to 17 and 38 to 44', async () => {

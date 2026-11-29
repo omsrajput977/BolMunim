@@ -6,6 +6,8 @@ import { ServerLlmProvider } from '@/nlu/llmClient';
 import { mergeLedgerEntryRecord, shouldOverwriteByUpdatedAt } from '@/db/sync';
 import type { LedgerEntry } from '@/db/types';
 import type Anthropic from '@anthropic-ai/sdk';
+import { NextRequest } from 'next/server';
+import { POST as sttFilePost } from '../../app/api/stt-file/route';
 import golden from '../golden-utterances.json';
 
 describe('Phase 6: LLM Fallback, Sync Conflict Merge, and Privacy/Basic Mode', () => {
@@ -133,5 +135,121 @@ describe('Phase 6: LLM Fallback, Sync Conflict Merge, and Privacy/Basic Mode', (
     });
     expect(await db.ledgerEntries.count()).toBe(ledgerCountBefore);
     await db.delete();
+  });
+
+  it('supports free-tier Gemini structured output and Groq Whisper/LLM endpoints', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('generativelanguage.googleapis.com')) {
+        expect(url).toContain('gemini-2.5-flash');
+        expect((init?.headers as Record<string, string>)['x-goog-api-key']).toBe('gem-key');
+        const body = JSON.parse(String(init?.body));
+        expect(body.generationConfig.responseMimeType).toBe('application/json');
+        expect(body.generationConfig.responseJsonSchema).toBeDefined();
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        transcript: 'Sharma ji 350 credit',
+                        language: 'en',
+                        confidence: 0.93,
+                        intents: [
+                          {
+                            type: 'ADD_CREDIT',
+                            confidence: 0.93,
+                            slots: { customer: 'Sharma ji', amountPaise: 35000 },
+                          },
+                        ],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === 'https://api.groq.com/openai/v1/chat/completions') {
+        const body = JSON.parse(String(init?.body));
+        expect(body.model).toBe('llama-3.3-70b-versatile');
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    transcript: 'Sharma ji 200 paid',
+                    language: 'en',
+                    confidence: 0.92,
+                    intents: [
+                      {
+                        type: 'RECORD_PAYMENT',
+                        confidence: 0.92,
+                        slots: { customer: 'Sharma ji', amountPaise: 20000, mode: 'cash' },
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === 'https://api.groq.com/openai/v1/audio/transcriptions') {
+        return new Response(JSON.stringify({ text: 'दो किलो चीनी भेज दो' }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+    const prevSttProv = process.env.STT_FILE_PROVIDER;
+    const prevSttKey = process.env.STT_FILE_API_KEY;
+    try {
+      const gem = new ServerLlmProvider('gemini', 'gem-key', '');
+      const gemParsed = await gem.parse({
+        transcript: 'Sharma ji 350 credit',
+        lang_hint: 'en',
+        today: '2026-11-29T06:00:00.000Z',
+        context: { customers: ['Sharma ji'], items: [], suppliers: [] },
+      });
+      expect(gemParsed.intents[0].type).toBe('ADD_CREDIT');
+      expect(gemParsed.intents[0].slots.amountPaise).toBe(35000);
+
+      const groq = new ServerLlmProvider('groq', 'groq-key', '');
+      const groqParsed = await groq.parse({
+        transcript: 'Sharma ji 200 paid',
+        lang_hint: 'en',
+        today: '2026-11-29T06:00:00.000Z',
+        context: { customers: ['Sharma ji'], items: [], suppliers: [] },
+      });
+      expect(groqParsed.intents[0].type).toBe('RECORD_PAYMENT');
+      expect(groqParsed.intents[0].slots.amountPaise).toBe(20000);
+
+      process.env.STT_FILE_PROVIDER = 'groq';
+      process.env.STT_FILE_API_KEY = 'groq-key';
+      const fd = new FormData();
+      fd.append('audio', new Blob(['fake-audio'], { type: 'audio/webm' }), 'note.webm');
+      fd.append('lang', 'hi');
+      const req = new NextRequest('http://localhost:3000/api/stt-file', {
+        method: 'POST',
+        body: fd,
+      });
+      const res = await sttFilePost(req);
+      const json = (await res.json()) as { ok: boolean; data?: { transcript: string } };
+      expect(res.status).toBe(200);
+      expect(json.ok).toBe(true);
+      expect(json.data?.transcript).toBe('दो किलो चीनी भेज दो');
+    } finally {
+      vi.unstubAllGlobals();
+      if (prevSttProv === undefined) delete process.env.STT_FILE_PROVIDER;
+      else process.env.STT_FILE_PROVIDER = prevSttProv;
+      if (prevSttKey === undefined) delete process.env.STT_FILE_API_KEY;
+      else process.env.STT_FILE_API_KEY = prevSttKey;
+    }
   });
 });

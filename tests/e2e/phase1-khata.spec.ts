@@ -145,4 +145,36 @@ test.describe('Phase 1 E2E: Bol-Khata voice flows at 360px viewport', () => {
     await expect(page.getByTestId('customer-row-Sharma ji')).toContainText('₹750');
     expect(errors).toEqual([]);
   });
+
+  test('Pre-fills Type what I said and allows inline rupee edit without auto-cancelling', async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await completeOnboardingWithDemo(page);
+    await expect(page.getByTestId('customer-row-Sharma ji')).toContainText('₹500');
+
+    await speakViaDebug(page, 'Sharma ji ke 350 udhaar likho');
+    await expect(page.getByTestId('confirm-sheet')).toBeVisible();
+
+    // Opening debug input from ConfirmSheet pre-fills the spoken transcript
+    await page.getByTestId('confirm-debug-reply').click();
+    await expect(page.getByTestId('debug-transcript-input')).toHaveValue(
+      'Sharma ji ke 350 udhaar likho'
+    );
+    await page.getByTestId('debug-input-dialog').getByRole('button').first().click();
+    await expect(page.getByTestId('confirm-sheet')).toBeVisible();
+
+    // Inline amount edit on ConfirmSheet pauses timeout and recalculates read-back
+    await page.getByTestId('confirm-edit-amount-btn').click();
+    await expect(page.getByTestId('confirm-edit-amount-input')).toHaveValue('350');
+    await page.getByTestId('confirm-edit-amount-input').fill('425');
+    await page.getByTestId('confirm-edit-amount-save').click();
+
+    await expect(page.getByTestId('confirm-sheet')).toContainText('₹425');
+    await page.getByTestId('confirm-haan').click();
+    await expect(page.getByTestId('customer-row-Sharma ji')).toContainText('₹925');
+    expect(errors).toEqual([]);
+  });
 });

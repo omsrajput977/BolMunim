@@ -188,20 +188,127 @@ export interface NormalizedUtterance {
   hasNonLatinScript: boolean;
 }
 
+const DEVANAGARI_LOANWORDS: [string, string][] = [
+  ['गूगल पे', 'gpay'],
+  ['फोन पे', 'phonepe'],
+  ['फ़ोन पे', 'phonepe'],
+  ['पे टी एम', 'paytm'],
+  ['सर्फ एक्सेल', 'surf excel'],
+  ['पारले जी', 'parle g'],
+  ['गुड डे', 'good day'],
+  ['चाय पत्ती', 'chai patti'],
+  ['तूर दाल', 'toor dal'],
+  ['यूपीआई', 'upi'],
+  ['फोनपे', 'phonepe'],
+  ['फ़ोनपे', 'phonepe'],
+  ['पेटीएम', 'paytm'],
+  ['जीपे', 'gpay'],
+  ['ऑनलाइन', 'online'],
+  ['कैश', 'cash'],
+  ['नकद', 'nakad'],
+  ['रुपयों', 'rupaye'],
+  ['रुपये', 'rupaye'],
+  ['रुपए', 'rupaye'],
+  ['रुपया', 'rupaye'],
+  ['पैकेट', 'packet'],
+  ['पाकेट', 'packet'],
+  ['किलोग्राम', 'kilogram'],
+  ['किलो', 'kilo'],
+  ['लीटर', 'litre'],
+  ['लिटर', 'litre'],
+  ['ग्राम', 'gram'],
+  ['ग्रॅम', 'gram'],
+  ['दर्जन', 'dozen'],
+  ['डिब्बा', 'box'],
+  ['डब्बा', 'box'],
+  ['बोरी', 'bag'],
+  ['कट्टा', 'bag'],
+  ['पीस', 'pcs'],
+  ['ऑर्डर', 'order'],
+  ['आर्डर', 'order'],
+  ['स्टॉक', 'stock'],
+  ['कस्टमर', 'customer'],
+  ['सप्लायर', 'supplier'],
+  ['डिलीवरी', 'delivery'],
+  ['डिलिवरी', 'delivery'],
+  ['एक्सपायरी', 'expiry'],
+  ['एक्सपायर', 'expire'],
+  ['लिमिट', 'limit'],
+  ['प्रॉफिट', 'profit'],
+  ['टोटल', 'total'],
+  ['सेल', 'sale'],
+  ['बिल', 'bill'],
+  ['स्कीम', 'scheme'],
+  ['रेट', 'rate'],
+  ['प्राइस', 'price'],
+  ['कैंसिल', 'cancel'],
+  ['रिमाइंडर', 'reminder'],
+  ['स्टेटमेंट', 'statement'],
+  ['इनवॉइस', 'invoice'],
+  ['पासपोर्ट', 'passport'],
+  ['जीएसटी', 'gst'],
+  ['बैलेंस', 'balance'],
+  ['ओके', 'ok'],
+  ['यस', 'yes'],
+  ['अंडू', 'undo'],
+  ['हेल्प', 'help'],
+  ['उधारी', 'udhaar'],
+  ['उधार', 'udhaar'],
+  ['लिखो', 'likho'],
+  ['मैगी', 'maggi'],
+  ['सर्फ', 'surf'],
+  ['बिस्कुट', 'biscuit'],
+  ['बिस्किट', 'biscuit'],
+  ['पारले', 'parle'],
+  ['लक्स', 'lux'],
+  ['डाबर', 'dabur'],
+  ['सनफीस्ट', 'sunfeast'],
+  ['चीनी', 'cheeni'],
+  ['चावल', 'chawal'],
+  ['आटा', 'atta'],
+  ['नमक', 'namak'],
+  ['दूध', 'doodh'],
+  ['दही', 'dahi'],
+  ['हल्दी', 'haldi'],
+  ['तेल', 'tel'],
+  ['ब्रेड', 'bread'],
+  ['अगरबत्ती', 'agarbatti'],
+  ['बिजली', 'bijli'],
+  ['किराया', 'kiraya'],
+  ['सैलरी', 'salary'],
+  ['ट्रांसपोर्ट', 'transport'],
+];
+
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function normalizeDevanagariLoanwords(text: string): string {
+  if (!/[\u0900-\u097F]/.test(text)) return text;
+  let out = text;
+  for (const [src, dst] of DEVANAGARI_LOANWORDS) {
+    const re = new RegExp(`(?<![\\u0900-\\u097F])${escapeRegex(src)}(?![\\u0900-\\u097F])`, 'g');
+    out = out.replace(re, dst);
+  }
+  return out;
+}
+
 /**
  * Full utterance normalization pipeline (Section 6.1.3):
  * 1. Indic digits -> ASCII
- * 2. Devanagari -> Roman phonetic equivalence
+ * 2. Devanagari loanword & currency canonicalization + Devanagari -> Roman transliteration
  * 3. Lowercase + punctuation cleanup
  * 4. Spoken Hindi/English number words -> digits
  */
 export function normalizeUtterance(transcript: string): NormalizedUtterance {
   const hasIndicNonDevanagari = /[\u0B80-\u0BFF\u0C80-\u0CFF]/.test(transcript);
   let text = normalizeDigits(transcript);
+  text = normalizeDevanagariLoanwords(text);
   text = transliterateDevanagari(text);
   text = text
     .toLowerCase()
     .replace(/₹/g, ' rs ')
+    .replace(/\b(?:rupae|rupaya)\b/g, 'rupaye')
     .replace(/[।,?!:;()"']/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { getDb } from '@/db/schema';
 import type { Lang } from '@/db/types';
@@ -15,10 +15,13 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
   const {
     snapshot,
     liveTranscript,
+    lastTranscript,
     voiceErrorDetail,
     isListening,
     debugOpen,
     setDebugOpen,
+    pauseAwaitTimer,
+    resumeAwaitTimer,
     startListening,
     submitTranscript,
     confirmCurrent,
@@ -38,6 +41,20 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
   );
   const [debugText, setDebugText] = useState('');
   const [showParsedDebug, setShowParsedDebug] = useState(false);
+  const [editingAmount, setEditingAmount] = useState(false);
+  const [amountDraft, setAmountDraft] = useState('');
+
+  useEffect(() => {
+    if (snapshot.state !== 'AWAITING_CONFIRM') {
+      setEditingAmount(false);
+      setAmountDraft('');
+    }
+  }, [snapshot.state]);
+
+  const openDebugWithPrefill = (prefill?: string) => {
+    setDebugText(prefill ?? '');
+    setDebugOpen(true);
+  };
 
   const langLabel =
     SUPPORTED_LANGS.find((l) => l.code === lang)?.nativeName ?? 'हिन्दी';
@@ -171,9 +188,68 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
             {typeof snapshot.pending.amountPaise === 'number' &&
               snapshot.pending.amountPaise > 0 && (
                 <div>
-                  <div className="text-[36px] font-bold tnum leading-tight text-ink">
-                    {formatPaise(snapshot.pending.amountPaise)}
-                  </div>
+                  {editingAmount ? (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const num = Number(amountDraft);
+                        if (!Number.isFinite(num) || num <= 0) return;
+                        setEditingAmount(false);
+                        await submitTranscript(`nahi ${num}`, 'debug_input');
+                      }}
+                      className="flex items-center gap-2"
+                    >
+                      <span className="text-xl font-bold text-ink">₹</span>
+                      <input
+                        type="number"
+                        step="any"
+                        min="1"
+                        data-testid="confirm-edit-amount-input"
+                        autoFocus
+                        value={amountDraft}
+                        onChange={(e) => setAmountDraft(e.target.value)}
+                        className="w-28 min-h-[48px] px-2.5 rounded-bahi border-2 border-ink bg-white text-xl font-bold tnum"
+                      />
+                      <button
+                        type="submit"
+                        data-testid="confirm-edit-amount-save"
+                        className="min-h-[48px] px-3 rounded-bahi bg-ink text-paper text-sm font-bold"
+                      >
+                        {t(lang, 'common.save')}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="confirm-edit-amount-cancel"
+                        onClick={() => {
+                          setEditingAmount(false);
+                          resumeAwaitTimer();
+                        }}
+                        className="min-h-[48px] px-3 rounded-bahi border border-rule text-sm font-bold"
+                      >
+                        {t(lang, 'common.cancel')}
+                      </button>
+                    </form>
+                  ) : (
+                    <div className="flex items-baseline justify-between gap-3">
+                      <div className="text-[36px] font-bold tnum leading-tight text-ink">
+                        {formatPaise(snapshot.pending.amountPaise)}
+                      </div>
+                      {snapshot.pending.confirmKind !== 'payment_exceeds' && (
+                        <button
+                          type="button"
+                          data-testid="confirm-edit-amount-btn"
+                          onClick={() => {
+                            pauseAwaitTimer();
+                            setAmountDraft(String(snapshot.pending!.amountPaise! / 100));
+                            setEditingAmount(true);
+                          }}
+                          className="min-h-[40px] px-3 rounded-bahi border border-rule bg-white text-sm font-bold text-ink shrink-0"
+                        >
+                          {t(lang, 'confirm.edit_amount')}
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {snapshot.pending.amountWords && (
                     <div className="text-base font-bold text-bahi-red mt-0.5">
                       {snapshot.pending.amountWords}
@@ -236,12 +312,14 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
                   onClick={() => startListening(false)}
                   className="text-sm text-ink underline py-1 font-bold"
                 >
-                  {isListening ? t(lang, 'replies.listening') : 'Speak reply'}
+                  {isListening ? t(lang, 'replies.listening') : t(lang, 'confirm.speak_reply')}
                 </button>
                 <button
                   type="button"
                   data-testid="confirm-debug-reply"
-                  onClick={() => setDebugOpen(true)}
+                  onClick={() =>
+                    openDebugWithPrefill(snapshot.pending?.parsed.transcript || lastTranscript)
+                  }
                   className="text-sm text-bahi-red underline py-1 font-bold"
                 >
                   {t(lang, 'debug.open_button')}
@@ -357,7 +435,8 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
           <div className="flex gap-2">
             <button
               type="button"
-              onClick={() => setDebugOpen(true)}
+              data-testid="error-debug-edit"
+              onClick={() => openDebugWithPrefill(lastTranscript)}
               className="min-h-[40px] px-3 rounded-bahi bg-ink text-paper text-sm font-bold"
             >
               {t(lang, 'debug.open_button')}
@@ -407,7 +486,10 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
               </label>
               <button
                 type="button"
-                onClick={() => setDebugOpen(false)}
+                onClick={() => {
+                  setDebugText('');
+                  setDebugOpen(false);
+                }}
                 className="min-h-[44px] px-3 rounded-bahi border border-rule font-bold"
               >
                 {t(lang, 'common.close')}

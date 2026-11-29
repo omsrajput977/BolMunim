@@ -108,7 +108,9 @@
     "yes_received": "हाँ, पैसा आ गया",
     "no_pending": "अभी नहीं आया",
     "keep_actual": "पूरा एडवांस लिखो",
-    "limit_to_balance": "सिर्फ बाकी जितना"
+    "limit_to_balance": "सिर्फ बाकी जितना",
+    "speak_reply": "बोलकर जवाब दें",
+    "edit_amount": "रुपये बदलें"
   },
   "undo": {
     "button": "वापस लें",
@@ -316,7 +318,8 @@
     "ordered_qty": "{qty} {unit} मँगाए",
     "confirm_receipt": "पक्का करें",
     "pay_amount": "कितने रुपये दिए?",
-    "pay": "लिखें"
+    "pay": "लिखें",
+    "all_stock": "सारा स्टॉक"
   },
   "order": {
     "status": {

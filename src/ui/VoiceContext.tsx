@@ -34,11 +34,14 @@ import { t } from '@/i18n';
 interface VoiceContextValue {
   snapshot: DialogueSnapshot;
   liveTranscript: string;
+  lastTranscript: string;
   voiceErrorDetail: string | null;
   isListening: boolean;
   isOffline: boolean;
   debugOpen: boolean;
   setDebugOpen: (open: boolean) => void;
+  pauseAwaitTimer: () => void;
+  resumeAwaitTimer: () => void;
   startListening: (keepListening?: boolean) => Promise<void>;
   stopListening: () => void;
   submitTranscript: (transcript: string, source?: VoiceLog['source']) => Promise<void>;
@@ -72,16 +75,18 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
   snapshotRef.current = snapshot;
 
   const [liveTranscript, setLiveTranscript] = useState('');
+  const [lastTranscript, setLastTranscript] = useState('');
   const [voiceErrorDetail, setVoiceErrorDetail] = useState<string | null>(null);
   const [isListening, setIsListening] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
-  const [debugOpen, setDebugOpen] = useState(false);
+  const [debugOpen, setDebugOpenState] = useState(false);
 
   const sttRef = useRef<WebSpeechSttProvider | null>(null);
   const ttsRef = useRef<WebSpeechTtsProvider | null>(null);
   const recentSaveRef = useRef<RecentSaveTracker | null>(null);
   const awaitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const undoTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const editingPausedRef = useRef(false);
 
   const processQueuedOfflineVoices = useCallback(async () => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
@@ -244,12 +249,14 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
   const scheduleAwaitTimeout = useCallback(
     (nextState: DialogueSnapshot['state']) => {
       clearAwaitTimer();
+      if (editingPausedRef.current) return;
       if (
         nextState === 'AWAITING_CONFIRM' ||
         nextState === 'AWAITING_DISAMBIGUATION' ||
         nextState === 'AWAITING_SLOT'
       ) {
         awaitTimeoutRef.current = setTimeout(async () => {
+          if (editingPausedRef.current) return;
           const cur = snapshotRef.current;
           if (
             cur.state === 'AWAITING_CONFIRM' ||
@@ -272,6 +279,30 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
     [clearAwaitTimer, getActiveShopMeta, speakText]
   );
 
+  const pauseAwaitTimer = useCallback(() => {
+    editingPausedRef.current = true;
+    clearAwaitTimer();
+  }, [clearAwaitTimer]);
+
+  const resumeAwaitTimer = useCallback(() => {
+    editingPausedRef.current = false;
+    scheduleAwaitTimeout(snapshotRef.current.state);
+  }, [scheduleAwaitTimeout]);
+
+  const setDebugOpen = useCallback(
+    (open: boolean) => {
+      setDebugOpenState(open);
+      if (open) {
+        editingPausedRef.current = true;
+        clearAwaitTimer();
+      } else {
+        editingPausedRef.current = false;
+        scheduleAwaitTimeout(snapshotRef.current.state);
+      }
+    },
+    [clearAwaitTimer, scheduleAwaitTimeout]
+  );
+
   // 10-second Undo window timer
   const scheduleUndoWindowTimeout = useCallback(() => {
     clearUndoTimer();
@@ -287,7 +318,9 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       const cleaned = transcript.trim();
       if (!cleaned) return;
 
+      editingPausedRef.current = false;
       clearAwaitTimer();
+      setLastTranscript(cleaned);
       setVoiceErrorDetail(null);
       const meta = await getActiveShopMeta();
 
@@ -339,6 +372,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
 
   const confirmCurrent = useCallback(
     async (overrideAmountPaise?: number) => {
+      editingPausedRef.current = false;
       clearAwaitTimer();
       setVoiceErrorDetail(null);
       const meta = await getActiveShopMeta();
@@ -382,6 +416,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const cancelCurrent = useCallback(async () => {
+    editingPausedRef.current = false;
     clearAwaitTimer();
     const meta = await getActiveShopMeta();
     const reply = t(meta.lang, 'replies.cancelled');
@@ -396,6 +431,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
 
   const pickDisambiguation = useCallback(
     async (opt: DisambiguateOption) => {
+      editingPausedRef.current = false;
       clearAwaitTimer();
       setVoiceErrorDetail(null);
       const meta = await getActiveShopMeta();
@@ -497,6 +533,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      let heardInterim = '';
       setLiveTranscript('');
       setIsListening(true);
       setSnapshot((prev) => ({ ...prev, state: 'LISTENING' }));
@@ -505,12 +542,18 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
         const result = await sttRef.current.start({
           lang: meta.lang,
           keepListening,
-          onInterim: (txt) => setLiveTranscript(txt),
+          onInterim: (txt) => {
+            heardInterim = txt;
+            setLiveTranscript(txt);
+          },
         });
         setIsListening(false);
         if (result.transcript.trim()) {
           await submitTranscript(result.transcript, 'mic');
         } else {
+          if (heardInterim.trim()) {
+            setLastTranscript(heardInterim.trim());
+          }
           const msg = t(meta.lang, 'replies.unclear');
           setVoiceErrorDetail(t(meta.lang, 'mic_errors.no_speech'));
           setSnapshot((prev) => {
@@ -556,7 +599,14 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
         });
       }
     },
-    [clearAwaitTimer, getActiveShopMeta, recordOfflineAudio, speakText, submitTranscript]
+    [
+      clearAwaitTimer,
+      getActiveShopMeta,
+      recordOfflineAudio,
+      setDebugOpen,
+      speakText,
+      submitTranscript,
+    ]
   );
 
   const stopListening = useCallback(() => {
@@ -569,11 +619,14 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       value={{
         snapshot,
         liveTranscript,
+        lastTranscript,
         voiceErrorDetail,
         isListening,
         isOffline,
         debugOpen,
         setDebugOpen,
+        pauseAwaitTimer,
+        resumeAwaitTimer,
         startListening,
         stopListening,
         submitTranscript,

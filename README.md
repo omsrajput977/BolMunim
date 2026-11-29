@@ -228,8 +228,8 @@ sequenceDiagram
 | Endpoint | Method | Purpose & Protections |
 | :--- | :--- | :--- |
 | `/api/health` | `GET` | Reports active capabilities (`llm`, `sttFile`, `supabase`, provider names) without exposing keys. |
-| `/api/parse` | `POST` | Server-only LLM fallback (`anthropic` SDK structured schema, `gemini`, `openai`). 16 KB body cap, Zod validation, strips all PII except entity names + transcript, retries once on invalid JSON, falls back to `RuleParser`. |
-| `/api/stt-file` | `POST` | Transcribes uploaded/offline customer voice notes in memory (no disk writes) via `sarvam` (`saarika:v2`) or OpenAI `whisper-1`. 10 MB / ~60s audio cap; returns 503 `Basic mode` if unconfigured. |
+| `/api/parse` | `POST` | Server-only LLM fallback (`anthropic` SDK structured schema, `gemini`, `groq`, `openai`). 16 KB body cap, Zod validation, strips all PII except entity names + transcript, retries once on invalid JSON, falls back to `RuleParser`. |
+| `/api/stt-file` | `POST` | Transcribes uploaded/offline customer voice notes in memory (no disk writes) via `groq` (`whisper-large-v3-turbo`), `sarvam` (`saarika:v2`), or OpenAI `whisper-1`. 10 MB / ~60s audio cap; returns 503 `Basic mode` if unconfigured. |
 | `/api/sync/push` & `/pull` | `POST` / `GET` | Validates `x-bolmunim-vault` token (`>= 32` chars), hashes to `vaultId`, enforces 19-table allowlist (`SYNC_TABLES`), 2 MB body cap, IP rate limiting, and `(synced_at, id)` cursor paging. |
 | `/api/inbox/[slug]` | `POST` / `GET` | Public customer submission (`POST` with honeypot + 32 KB cap + rate limit) scoped to `?to=<inboxId>`; owner `GET` verifies `x-bolmunim-inbox-key` hash match. |
 
@@ -268,7 +268,7 @@ BolMunim/
 ├── prompts/parse.system.md       # System prompt & slot rules for /api/parse
 ├── scripts/readme-art.mjs        # Generates the animated README diagrams in docs/readme/
 ├── supabase/migrations/          # 0001_bolmunim_init.sql (sync_events & public_orders with RLS)
-├── tests/                        # Vitest suites (12 files, 42 tests + 44 golden utterances) & Playwright 360px E2E
+├── tests/                        # Vitest suites (12 files, 43 tests + 44 golden utterances) & Playwright 360px E2E (12 tests)
 └── docs/                         # Spec, DECISIONS.md, IMPLEMENTATION_STATUS.md, screenshots & README diagrams
 ```
 
@@ -297,13 +297,13 @@ Everything works out of the box with **zero API keys** (**Basic mode**: offline 
 
 ```env
 # Optional LLM fallback for Tamil/Kannada/Marathi script & free-form phrasing
-# Supported: anthropic | gemini | openai
+# Supported: anthropic | gemini | groq | openai
 LLM_PROVIDER=anthropic
 LLM_API_KEY=
-LLM_MODEL=                # Defaults: claude-opus-5-5 / gemini-2.0-flash / gpt-4o-mini
+LLM_MODEL=                # Defaults: claude-opus-5-5 / gemini-2.5-flash / llama-3.3-70b-versatile / gpt-4o-mini
 
 # Optional audio-file transcription for offline/WhatsApp voice notes (/api/stt-file)
-# Supported: sarvam | whisper (OpenAI)
+# Supported: groq | sarvam | whisper (OpenAI)
 STT_FILE_PROVIDER=
 STT_FILE_API_KEY=
 
@@ -315,7 +315,7 @@ SUPABASE_SERVICE_ROLE_KEY=
 NEXT_PUBLIC_DEFAULT_LANG=hi
 ```
 
-> **Tip:** Without a paid Anthropic/OpenAI key, **Google AI Studio (`LLM_PROVIDER=gemini`)** offers a recurring free tier that works directly with `/api/parse`, and **Supabase Free Tier** supports both backup sync and public order tables.
+> **Tip:** Without a paid Anthropic/OpenAI key, **Google AI Studio (`LLM_PROVIDER=gemini`)** and **Groq (`LLM_PROVIDER=groq`, `STT_FILE_PROVIDER=groq`)** offer recurring free tiers that work directly with `/api/parse` and `/api/stt-file`, and **Supabase Free Tier** supports both backup sync and public order tables.
 
 ---
 
@@ -324,8 +324,8 @@ NEXT_PUBLIC_DEFAULT_LANG=hi
 GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs all checks and 360 px E2E tests against the production build on every push to `main` and every pull request:
 
 ```bash
-npm run check          # TypeScript (tsc --noEmit) + ESLint (--max-warnings 0) + Vitest (12 files, 42 tests)
-npm run build          # Production build (Home route first-load JS: 196 KB <= 200 KB budget)
+npm run check          # TypeScript (tsc --noEmit) + ESLint (--max-warnings 0) + Vitest (12 files, 43 tests)
+npm run build          # Production build (Home route first-load JS: 197 KB <= 200 KB budget)
 npm run test:e2e       # Playwright 360x780 E2E suite against dev server (set E2E_PORT if :3000 is busy)
 npm run test:e2e:prod  # Playwright 360x780 E2E suite against next start (mirrors CI)
 npm run readme:art     # Rebuild the animated diagrams in docs/readme/

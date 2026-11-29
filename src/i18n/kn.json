@@ -108,7 +108,9 @@
     "yes_received": "ಹೌದು, ಹಣ ಬಂತು",
     "no_pending": "ಇನ್ನೂ ಬಂದಿಲ್ಲ",
     "keep_actual": "ಪೂರ್ತಿ ಅಡ್ವಾನ್ಸ್ ಬರೆಯಿರಿ",
-    "limit_to_balance": "ಬಾಕಿ ಮಾತ್ರ"
+    "limit_to_balance": "ಬಾಕಿ ಮಾತ್ರ",
+    "speak_reply": "ಮಾತನಾಡಿ ಉತ್ತರಿಸಿ",
+    "edit_amount": "₹ ಬದಲಿಸಿ"
   },
   "undo": {
     "button": "ವಾಪಸ್ ಪಡೆಯಿರಿ",
@@ -316,7 +318,8 @@
     "ordered_qty": "{qty} {unit} ಆರ್ಡರ್",
     "confirm_receipt": "ಖಚಿತಪಡಿಸಿ",
     "pay_amount": "ಎಷ್ಟು ಕೊಟ್ಟಿರಿ? (₹)",
-    "pay": "ದಾಖಲಿಸಿ"
+    "pay": "ದಾಖಲಿಸಿ",
+    "all_stock": "ಎಲ್ಲಾ ಸ್ಟಾಕ್"
   },
   "order": {
     "status": {

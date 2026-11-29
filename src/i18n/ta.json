@@ -108,7 +108,9 @@
     "yes_received": "ஆம், பணம் வந்தது",
     "no_pending": "இன்னும் வரவில்லை",
     "keep_actual": "முழுவதும் முன்பணமாக எழுது",
-    "limit_to_balance": "பாக்கி மட்டும்"
+    "limit_to_balance": "பாக்கி மட்டும்",
+    "speak_reply": "பேசி பதில் சொல்",
+    "edit_amount": "₹ மாற்று"
   },
   "undo": {
     "button": "திரும்பப் பெறு",
@@ -316,7 +318,8 @@
     "ordered_qty": "{qty} {unit} ஆர்டர்",
     "confirm_receipt": "உறுதி செய்",
     "pay_amount": "எவ்வளவு கொடுத்தீர்கள்? (₹)",
-    "pay": "பதிவு செய்"
+    "pay": "பதிவு செய்",
+    "all_stock": "அனைத்து ஸ்டாக்"
   },
   "order": {
     "status": {
