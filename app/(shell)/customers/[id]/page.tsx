@@ -17,6 +17,7 @@ import {
   formatLocalTime,
   formatPaise,
   formatPhoneGrouped,
+  formatWhatsAppUrl,
 } from '@/i18n/format';
 import { SUPPORTED_LANGS, loadLanguage, t } from '@/i18n';
 import { entrySubtitle, entryTitle, entryTypeLabel } from '@/i18n/labels';
@@ -122,9 +123,7 @@ export default function CustomerDetailPage() {
     setStatementText(txt);
   };
 
-  const waHref = statementText
-    ? `https://wa.me/${customer.phone ? `91${customer.phone.replace(/\D/g, '').slice(-10)}` : ''}?text=${encodeURIComponent(statementText)}`
-    : '#';
+  const waHref = statementText ? formatWhatsAppUrl(customer.phone, statementText) : '#';
 
   return (
     <div className="p-4 space-y-4">

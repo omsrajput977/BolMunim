@@ -17,7 +17,7 @@ import {
   reorderAllLowStock,
 } from '@/domain/stock';
 import { getSupplierPayablePaise } from '@/domain/ledger';
-import { formatLocalDate, formatPaise } from '@/i18n/format';
+import { formatLocalDate, formatPaise, formatWhatsAppUrl } from '@/i18n/format';
 import { t } from '@/i18n';
 import { entrySubtitle } from '@/i18n/labels';
 
@@ -618,8 +618,7 @@ export default function StockPage() {
               data-testid="send-supplier-order-wa"
               onClick={async () => {
                 // Open first, inside the tap, so popup blockers allow it.
-                const digits = orderPreview.supplier.phone?.replace(/\D/g, '').slice(-10) ?? '';
-                const url = `https://wa.me/${digits ? `91${digits}` : ''}?text=${encodeURIComponent(orderPreview.text)}`;
+                const url = formatWhatsAppUrl(orderPreview.supplier.phone, orderPreview.text);
                 window.open(url, '_blank', 'noopener,noreferrer');
                 await markSupplierOrderSent(db, orderPreview.order.id);
                 setOrderPreview(null);

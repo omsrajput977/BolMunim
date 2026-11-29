@@ -57,6 +57,20 @@ export function formatPhoneGrouped(phone?: string): string {
   return phone;
 }
 
+/**
+ * Normalizes an Indian phone string to `91XXXXXXXXXX` for `wa.me`,
+ * returning `''` when fewer than 10 digits exist.
+ */
+export function normalizeWhatsAppDigits(phone?: string): string {
+  if (!phone) return '';
+  const digits = phone.replace(/\D/g, '');
+  return digits.length >= 10 ? `91${digits.slice(-10)}` : '';
+}
+
+export function formatWhatsAppUrl(phone: string | undefined, text: string): string {
+  return `https://wa.me/${normalizeWhatsAppDigits(phone)}?text=${encodeURIComponent(text)}`;
+}
+
 export function formatLocalDate(iso: string, lang: Lang = 'hi'): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;

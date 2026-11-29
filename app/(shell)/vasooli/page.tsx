@@ -12,7 +12,7 @@ import {
   setCustomerReminderOptOut,
   updateReminderStatus,
 } from '@/domain/vasooli';
-import { formatLocalDate, formatPaise } from '@/i18n/format';
+import { formatLocalDate, formatPaise, formatWhatsAppUrl } from '@/i18n/format';
 import { SUPPORTED_LANGS, t } from '@/i18n';
 import { TrustBadge } from '@/ui/TrustBadge';
 import { useVoice } from '@/ui/VoiceContext';
@@ -75,8 +75,7 @@ export default function VasooliPage() {
 
   const handleSendWhatsApp = async (rem: Reminder) => {
     const cust = custById.get(rem.customerId);
-    const digits = cust?.phone?.replace(/\D/g, '').slice(-10) ?? '';
-    const waUrl = `https://wa.me/${digits ? `91${digits}` : ''}?text=${encodeURIComponent(rem.text)}`;
+    const waUrl = formatWhatsAppUrl(cust?.phone, rem.text);
     // Open WhatsApp synchronously inside the tap: browsers (Safari above all)
     // block window.open once an await has run, losing the user activation.
     if (typeof window !== 'undefined') {
@@ -166,8 +165,7 @@ export default function VasooliPage() {
               const custLangName =
                 SUPPORTED_LANGS.find((l) => l.code === rem.language)?.nativeName ??
                 rem.language;
-              const digits = cust?.phone?.replace(/\D/g, '').slice(-10) ?? '';
-              const waHref = `https://wa.me/${digits ? `91${digits}` : ''}?text=${encodeURIComponent(rem.text)}`;
+              const waHref = formatWhatsAppUrl(cust?.phone, rem.text);
 
               return (
                 <div

@@ -20,7 +20,7 @@ import { computeCustomerFifoAgeing, computeTrustScore } from '@/domain/ledger';
 import { extractItemLines } from '@/nlu/ruleParser';
 import { normalizeUtterance } from '@/nlu/normaliser';
 import { resolveCustomer } from '@/nlu/resolver';
-import { formatLocalTime, formatPaise } from '@/i18n/format';
+import { formatLocalTime, formatPaise, formatWhatsAppUrl } from '@/i18n/format';
 import { t, loadAllLanguages } from '@/i18n';
 import { useVoice } from '@/ui/VoiceContext';
 import { AlertIcon } from '@/ui/Icons';
@@ -163,15 +163,13 @@ export default function OrderPage() {
 
   // wa.me wants country code + number. Prefer the saved customer's phone,
   // then the phone typed on the public order page; else let WhatsApp ask.
-  const waNumberForOrder = (order: { customerId?: string; customerPhone?: string }) => {
-    const saved = customers.find((c) => c.id === order.customerId)?.phone;
-    const digits = (saved ?? order.customerPhone ?? '').replace(/\D/g, '');
-    return digits.length >= 10 ? `91${digits.slice(-10)}` : '';
-  };
+  const waPhoneForOrder = (order: { customerId?: string; customerPhone?: string }) =>
+    customers.find((c) => c.id === order.customerId)?.phone ?? order.customerPhone;
 
-  const shareWaHref = `https://wa.me/?text=${encodeURIComponent(
+  const shareWaHref = formatWhatsAppUrl(
+    undefined,
     `${shop?.name ?? 'BolMunim'} — ${t(lang, 'order.share_text')} ${sharePublicUrl}`
-  )}`;
+  );
 
   // Check credit warning when settling an order on credit
   const settleCustomer = settleModalOrder?.customerId
@@ -567,9 +565,7 @@ export default function OrderPage() {
                     {n.messageText}
                   </p>
                   <a
-                    href={`https://wa.me/${
-                      n.customer.phone ? `91${n.customer.phone.slice(-10)}` : ''
-                    }?text=${encodeURIComponent(n.messageText)}`}
+                    href={formatWhatsAppUrl(n.customer.phone, n.messageText)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="min-h-[44px] px-3 rounded-bahi bg-ok text-paper font-bold text-sm inline-flex items-center"
@@ -599,7 +595,7 @@ export default function OrderPage() {
                   <p className="text-xs text-warn">{t(lang, 'order.festival_check_date')}</p>
                 )}
                 <a
-                  href={`https://wa.me/?text=${encodeURIComponent(f.text)}`}
+                  href={formatWhatsAppUrl(undefined, f.text)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex min-h-[44px] items-center px-3 rounded-bahi bg-ok text-paper font-bold text-sm"
@@ -636,7 +632,7 @@ export default function OrderPage() {
               {billPreview.text}
             </pre>
             <a
-              href={`https://wa.me/${waNumberForOrder(billPreview.order)}?text=${encodeURIComponent(billPreview.text)}`}
+              href={formatWhatsAppUrl(waPhoneForOrder(billPreview.order), billPreview.text)}
               target="_blank"
               rel="noopener noreferrer"
               className="w-full min-h-[56px] rounded-bahi bg-ok text-paper font-bold text-lg inline-flex items-center justify-center"
