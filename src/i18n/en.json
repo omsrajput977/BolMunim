@@ -479,7 +479,8 @@
     "say_or_type": "Say or type your order",
     "remove": "Remove",
     "estimated_total": "Estimated total",
-    "send_order": "Send order"
+    "send_order": "Send order",
+    "send_failed": "Could not send your order. Please check details and try again."
   },
   "qr": {
     "print": "Print poster",

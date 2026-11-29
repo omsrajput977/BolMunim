@@ -185,7 +185,8 @@ export async function importPublicOrder(
         UNITS.includes(l.unit)
     )
     .map((l) => ({ name: l.rawName.trim().slice(0, 80), qty: l.qty, unit: l.unit }));
-  if (rawLines.length === 0) return null;
+  const transcript = (typeof src.transcript === 'string' ? src.transcript : '').trim().slice(0, 600);
+  if (rawLines.length === 0 && transcript.length === 0) return null;
 
   const name = (typeof src.customerNameRaw === 'string' ? src.customerNameRaw : '').trim().slice(0, 80);
   const phone = typeof src.customerPhone === 'string' ? src.customerPhone.trim().slice(0, 20) : undefined;
@@ -215,7 +216,7 @@ export async function importPublicOrder(
     customerPhone: phone,
     customerLang: lang,
     source: 'public_link',
-    transcript: (typeof src.transcript === 'string' ? src.transcript : '').slice(0, 600),
+    transcript,
     lines,
     deliveryRequired: true,
     deliveryChargePaise: 0,

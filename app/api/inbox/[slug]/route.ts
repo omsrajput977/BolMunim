@@ -46,10 +46,13 @@ const PublicOrderBodySchema = z.object({
         status: z.enum(['matched', 'needs_price', 'out_of_stock', 'unknown_item']),
       })
     )
-    .min(1)
-    .max(40),
+    .max(40)
+    .default([]),
   totalPaise: z.number().int().nonnegative().max(100_000_000).default(0),
   companyWebsite: z.string().max(200).optional(), // honeypot
+}).refine((d) => d.lines.length > 0 || d.transcript.trim().length > 0, {
+  message: 'Order must include items or a message',
+  path: ['transcript'],
 });
 
 const allowPost = createRateLimiter(25, 60_000);

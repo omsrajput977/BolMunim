@@ -99,9 +99,19 @@ function stripHonorificsRaw(raw: string): string {
 }
 
 export function scoreNameMatch(query: string, candidate: string): number {
+  const qOrig = query.trim().toLowerCase();
+  const cOrig = candidate.trim().toLowerCase();
+  if (!qOrig || !cOrig) return 0;
+  if (qOrig === cOrig) return 1;
+
   const qRaw = stripHonorificsRaw(query);
   const cRaw = stripHonorificsRaw(candidate);
-  if (!qRaw || !cRaw) return 0;
+  if (!qRaw || !cRaw) {
+    // Fallback for scripts (e.g. Tamil/Kannada) stripped by ASCII phonetic transliteration.
+    return /[^\u0000-\u007F]/.test(qOrig) && /[^\u0000-\u007F]/.test(cOrig)
+      ? jaroWinkler(qOrig, cOrig)
+      : 0;
+  }
   if (qRaw === cRaw) return 1;
 
   const qPhon = phoneticKey(query);

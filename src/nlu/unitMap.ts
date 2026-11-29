@@ -1,4 +1,5 @@
 import type { Unit } from '@/db/types';
+import synonyms from '@/data/synonyms.json';
 
 const UNIT_ALIASES: Record<string, Unit> = {
   kg: 'kg',
@@ -47,6 +48,15 @@ const UNIT_ALIASES: Record<string, Unit> = {
   dabba: 'box',
   peti: 'box',
 };
+
+for (const [unit, aliases] of Object.entries(synonyms.units)) {
+  for (const alias of aliases) {
+    const key = alias.trim().toLowerCase();
+    if (key && !(key in UNIT_ALIASES)) {
+      UNIT_ALIASES[key] = unit as Unit;
+    }
+  }
+}
 
 export function normalizeUnit(raw: string): Unit | null {
   const key = raw.trim().toLowerCase();

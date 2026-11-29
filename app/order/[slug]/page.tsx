@@ -39,10 +39,12 @@ export default function PublicOrderPage() {
   const [totalPaise, setTotalPaise] = useState(0);
   const [listening, setListening] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [submittedOrderId, setSubmittedOrderId] = useState<string | null>(null);
 
   const parseTranscriptIntoLines = (spoken: string) => {
     setTranscript(spoken);
+    setSubmitError(null);
     const { normalized } = normalizeUtterance(spoken);
     const rawLines = extractItemLines(normalized);
     if (items.length > 0) {
@@ -93,6 +95,7 @@ export default function PublicOrderPage() {
     e.preventDefault();
     if (lines.length === 0 && !transcript.trim()) return;
     setSubmitting(true);
+    setSubmitError(null);
     try {
       const store = createInboxStore(false);
       const inboxId =
@@ -113,6 +116,10 @@ export default function PublicOrderPage() {
         honeypot,
       });
       setSubmittedOrderId(order.id);
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error && err.message ? err.message : t(lang, 'public.send_failed')
+      );
     } finally {
       setSubmitting(false);
     }
@@ -271,6 +278,16 @@ export default function PublicOrderPage() {
               </div>
             )}
           </div>
+        )}
+
+        {submitError && (
+          <p
+            role="alert"
+            data-testid="public-order-error"
+            className="text-sm font-bold text-bad bg-red-50 border border-bad/40 rounded-bahi p-2.5"
+          >
+            {submitError}
+          </p>
         )}
 
         <button

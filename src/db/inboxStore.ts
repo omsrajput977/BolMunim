@@ -63,22 +63,12 @@ export class LocalDemoInbox implements InboxStore {
       updatedAt: now,
     };
 
-    // Persist in localStorage for same-browser reload pickup
-    const existing = readLocalQueue(sub.slug);
-    writeLocalQueue(sub.slug, [...existing, order]);
-
-    // Broadcast instantly to open owner tabs
-    if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-      const channel = new BroadcastChannel(`bolmunim-inbox-${sub.slug}`);
-      channel.postMessage({ type: 'NEW_PUBLIC_ORDER', order });
-      channel.close();
-    }
-
-    // Deliver through the server when the link names an inbox. Unlike the
-    // same-browser channel above, this is what reaches the owner's phone.
+    // Deliver through the server first when the link names an inbox so validation or
+    // server errors reject visibly instead of showing a false confirmation.
     if (sub.inboxId && /^[0-9a-f]{32}$/.test(sub.inboxId)) {
+      let res: Response | null = null;
       try {
-        await fetch(`/api/inbox/${encodeURIComponent(sub.slug)}`, {
+        res = await fetch(`/api/inbox/${encodeURIComponent(sub.slug)}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -94,8 +84,23 @@ export class LocalDemoInbox implements InboxStore {
           }),
         });
       } catch {
-        // Offline: the same-browser copy above still reaches a local owner tab.
+        // Offline: fall through to same-browser delivery below.
       }
+      if (res && !res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error || `Failed to send order (${res.status})`);
+      }
+    }
+
+    // Persist in localStorage for same-browser reload pickup
+    const existing = readLocalQueue(sub.slug);
+    writeLocalQueue(sub.slug, [...existing, order]);
+
+    // Broadcast instantly to open owner tabs
+    if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+      const channel = new BroadcastChannel(`bolmunim-inbox-${sub.slug}`);
+      channel.postMessage({ type: 'NEW_PUBLIC_ORDER', order });
+      channel.close();
     }
 
     return order;

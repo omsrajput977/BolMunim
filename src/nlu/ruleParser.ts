@@ -174,12 +174,30 @@ const KNOWN_UNITS = [
   'box', 'boxes', 'dabba', 'peti',
 ];
 
+const CONJUNCTION_WORDS = new Set(['aur', 'and', 'மற்றும்', 'ಮತ್ತು', 'आणि', 'और']);
 const STOP_ITEM_WORDS = new Set([
   'bika', 'bike', 'bikri', 'sale', 'udhaar', 'udhar', 'baaki', 'baki',
   'likho', 'order', 'bhej', 'bhejo', 'delivery', 'karni', 'hai', 'hain',
   'total', 'cash', 'upi', 'rupaye', 'rupees', 'rs', 'ka', 'ki', 'ke', 'ko',
   'se', 'di', 'diya', 'diye', 'aa', 'gaya', 'gayi', 'pack', 'nikal',
 ]);
+
+function collectItemNameTokens(
+  tokens: string[],
+  start: number
+): { nameTokens: string[]; nextIdx: number } {
+  let j = start;
+  const nameTokens: string[] = [];
+  while (j < tokens.length && nameTokens.length < 3) {
+    const tok = tokens[j];
+    if (/^\d+(?:\.\d+)?$/.test(tok) || CONJUNCTION_WORDS.has(tok) || STOP_ITEM_WORDS.has(tok)) {
+      break;
+    }
+    nameTokens.push(tok);
+    j++;
+  }
+  return { nameTokens, nextIdx: j };
+}
 
 /**
  * Extracts item lines such as:
@@ -221,16 +239,7 @@ export function extractItemLines(norm: string): ParsedItemLine[] {
 
     const maybeUnit = normalizeUnit(next);
     if (maybeUnit) {
-      let j = i + 2;
-      const nameTokens: string[] = [];
-      while (j < tokens.length && nameTokens.length < 3) {
-        const t = tokens[j];
-        if (/^\d+(?:\.\d+)?$/.test(t) || t === 'aur' || t === 'and' || STOP_ITEM_WORDS.has(t)) {
-          break;
-        }
-        nameTokens.push(t);
-        j++;
-      }
+      const { nameTokens, nextIdx } = collectItemNameTokens(tokens, i + 2);
       if (nameTokens.length > 0) {
         const { qty, unit } = normalizeQtyAndUnit(qtyRaw, next);
         lines.push({
@@ -238,28 +247,19 @@ export function extractItemLines(norm: string): ParsedItemLine[] {
           qty,
           unit,
         });
-        i = j;
+        i = nextIdx;
         continue;
       }
-    } else if (next && !STOP_ITEM_WORDS.has(next) && next !== 'aur' && next !== 'and') {
+    } else if (next && !STOP_ITEM_WORDS.has(next) && !CONJUNCTION_WORDS.has(next)) {
       // Bare countable item without unit word (e.g. "1 surf excel")
-      let j = i + 1;
-      const nameTokens: string[] = [];
-      while (j < tokens.length && nameTokens.length < 3) {
-        const t = tokens[j];
-        if (/^\d+(?:\.\d+)?$/.test(t) || t === 'aur' || t === 'and' || STOP_ITEM_WORDS.has(t)) {
-          break;
-        }
-        nameTokens.push(t);
-        j++;
-      }
+      const { nameTokens, nextIdx } = collectItemNameTokens(tokens, i + 1);
       if (nameTokens.length > 0) {
         lines.push({
           name: titleCaseName(nameTokens.join(' ')),
           qty: qtyRaw,
           unit: 'packet',
         });
-        i = j;
+        i = nextIdx;
         continue;
       }
     }

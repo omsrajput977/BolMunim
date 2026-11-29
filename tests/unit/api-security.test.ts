@@ -5,6 +5,7 @@ import { POST as syncPush } from '../../app/api/sync/push/route';
 import { GET as syncPull } from '../../app/api/sync/pull/route';
 import { GET as inboxGet, POST as inboxPost } from '../../app/api/inbox/[slug]/route';
 import { BolMunimDB } from '@/db/schema';
+import { LocalDemoInbox } from '@/db/inboxStore';
 import { seedDatabase } from '@/data/seed';
 import {
   VaultRestoreError,
@@ -297,5 +298,61 @@ describe('public order inbox', () => {
     expect(saved!.customerId).toBe((await db.customers.toArray()).find((c) => c.name === 'Gupta ji')!.id);
     expect(await importPublicOrder(db, incoming)).toBeNull(); // second copy is ignored
     await db.delete();
+  });
+
+  it('accepts free-text public orders without parsed lines and imports them cleanly', async () => {
+    const slug = `freetext-${Date.now()}`;
+    const ownerKey = generateVaultKey();
+    const inboxId = await computeInboxId(ownerKey);
+
+    expect((await post(slug, order({ inboxId, transcript: '   ', lines: [] }))).status).toBe(400);
+
+    const freeRes = await post(
+      slug,
+      order({ inboxId, transcript: 'Monthly ration pack bhej do', lines: [] })
+    );
+    expect(freeRes.status).toBe(201);
+
+    const ownerOrders = (await (await get(slug, ownerKey)).json()).data.orders;
+    expect(ownerOrders).toHaveLength(1);
+    expect(ownerOrders[0].lines).toEqual([]);
+    expect(ownerOrders[0].transcript).toBe('Monthly ration pack bhej do');
+
+    const db = new BolMunimDB(`test-freetext-import-${Date.now()}`);
+    await seedDatabase(db, new Date('2026-11-29T06:00:00.000Z'));
+    const imported = await importPublicOrder(db, ownerOrders[0]);
+    expect(imported).not.toBeNull();
+    expect(imported!.lines).toEqual([]);
+    expect(imported!.transcript).toBe('Monthly ration pack bhej do');
+    await db.delete();
+  });
+
+  it('LocalDemoInbox.submitPublicOrder throws server errors instead of faking confirmation', async () => {
+    const inboxId = await computeInboxId(generateVaultKey());
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify({ ok: false, error: 'Validation failed on phone' }), {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+        })
+      )
+    );
+
+    const store = new LocalDemoInbox();
+    await expect(
+      store.submitPublicOrder({
+        slug: 'sai-kirana',
+        inboxId,
+        customerName: 'Rohan',
+        phone: '12',
+        lang: 'hi',
+        transcript: '2 kilo chawal',
+        lines: [{ rawName: 'Chawal', qty: 2, unit: 'kg', status: 'matched' }],
+        totalPaise: 11000,
+      })
+    ).rejects.toThrow('Validation failed on phone');
+
+    vi.unstubAllGlobals();
   });
 });
