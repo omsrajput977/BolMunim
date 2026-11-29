@@ -14,6 +14,8 @@ import {
   enableCloudSync,
   getVaultKey,
   isValidVaultKey,
+  restoreErrorKey,
+  restoreFromVault,
   runSyncCycle,
 } from '@/db/sync';
 
@@ -88,10 +90,12 @@ export default function SettingsPage() {
     }
     setSyncBusy(true);
     try {
-      setBackupCode(await enableCloudSync(db, code));
-      const { pulled } = await runSyncCycle(db);
+      const { key, pulled } = await restoreFromVault(db, code);
+      setBackupCode(key);
       setRestoreMsg(t(lang, 'sync.restore_done', { count: pulled }));
       setRestoreInput('');
+    } catch (err) {
+      setRestoreMsg(t(lang, restoreErrorKey(err)));
     } finally {
       setSyncBusy(false);
     }

@@ -8,6 +8,7 @@ import { getDb } from '@/db/schema';
 import type { Lang, Shop } from '@/db/types';
 import { seedDatabase } from '@/data/seed';
 import { SUPPORTED_LANGS, isLanguageLoaded, loadAllLanguages, loadLanguage, t } from '@/i18n';
+import { isValidVaultKey, restoreErrorKey, restoreFromVault } from '@/db/sync';
 import { ulid } from 'ulid';
 import { VoiceProvider, useVoice } from './VoiceContext';
 import { VoiceOverlays } from './VoiceOverlays';
@@ -58,6 +59,9 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   const [ownerName, setOwnerName] = useState('Suresh');
   const [withDemo, setWithDemo] = useState(true);
   const [seeding, setSeeding] = useState(false);
+  const [restoreCode, setRestoreCode] = useState('');
+  const [restoring, setRestoring] = useState(false);
+  const [restoreMsg, setRestoreMsg] = useState<string | null>(null);
 
   const shopPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const micPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -130,6 +134,24 @@ function ShellInner({ children }: { children: React.ReactNode }) {
       }
     } finally {
       setSeeding(false);
+    }
+  };
+
+  const handleOnboardingRestore = async () => {
+    const code = restoreCode.trim();
+    if (!isValidVaultKey(code)) {
+      setRestoreMsg(t(onboardingLang, 'sync.restore_invalid'));
+      return;
+    }
+    setRestoring(true);
+    setRestoreMsg(null);
+    try {
+      await restoreFromVault(db, code);
+      setRestoreCode('');
+    } catch (err) {
+      setRestoreMsg(t(onboardingLang, restoreErrorKey(err)));
+    } finally {
+      setRestoring(false);
     }
   };
 
@@ -229,6 +251,42 @@ function ShellInner({ children }: { children: React.ReactNode }) {
               : t(onboardingLang, 'onboarding.start_button')}
           </button>
         </form>
+
+        <section className="px-4 pb-6 pt-3 border-t border-rule space-y-2.5">
+          <label className="block">
+            <span className="block text-sm font-bold mb-1">
+              {t(onboardingLang, 'sync.restore_label')}
+            </span>
+            <input
+              type="text"
+              data-testid="onboarding-restore-input"
+              value={restoreCode}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(e) => {
+                setRestoreCode(e.target.value);
+                setRestoreMsg(null);
+              }}
+              className="w-full min-h-[48px] px-3 rounded-bahi border border-rule bg-white text-ink text-sm"
+            />
+          </label>
+          <button
+            type="button"
+            data-testid="onboarding-restore-btn"
+            disabled={restoring || seeding || restoreCode.trim().length === 0}
+            onClick={handleOnboardingRestore}
+            className="w-full min-h-[48px] rounded-bahi border-2 border-ink text-ink font-bold disabled:opacity-50"
+          >
+            {restoring
+              ? t(onboardingLang, 'common.loading')
+              : t(onboardingLang, 'sync.restore_button')}
+          </button>
+          {restoreMsg && (
+            <p className="text-sm text-bahi-red" role="status">
+              {restoreMsg}
+            </p>
+          )}
+        </section>
       </main>
     );
   }

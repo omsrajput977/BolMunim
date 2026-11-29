@@ -6,7 +6,14 @@ import { GET as syncPull } from '../../app/api/sync/pull/route';
 import { GET as inboxGet, POST as inboxPost } from '../../app/api/inbox/[slug]/route';
 import { BolMunimDB } from '@/db/schema';
 import { seedDatabase } from '@/data/seed';
-import { computeInboxId, enableCloudSync, generateVaultKey, runSyncCycle } from '@/db/sync';
+import {
+  VaultRestoreError,
+  computeInboxId,
+  enableCloudSync,
+  generateVaultKey,
+  restoreFromVault,
+  runSyncCycle,
+} from '@/db/sync';
 import { importPublicOrder } from '@/domain/order';
 
 const BASE = 'http://localhost';
@@ -99,6 +106,104 @@ describe('runSyncCycle respects consent', () => {
     expect(queued.filter((q) => q.table === 'customers')).toHaveLength(await db.customers.count());
     expect(queued.some((q) => q.table === 'appMeta' || q.table === 'pendingVoices')).toBe(false);
     expect((await db.shops.toArray())[0].settings.cloudSyncConsent).toBe(true);
+    await db.delete();
+  });
+
+  it('restoreFromVault replaces dummy shop with single restored Shop without pushing local dummy rows', async () => {
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+    // Phone A backs up its real shop
+    const dbA = new BolMunimDB(`test-restore-src-${Date.now()}`);
+    await seedDatabase(dbA, new Date('2026-11-29T06:00:00.000Z'));
+    const realShop = (await dbA.shops.toArray())[0];
+    await dbA.shops.put({ ...realShop, name: 'Real Kirana Palace', updatedAt: '2026-11-29T08:00:00.000Z' });
+    const vaultKey = await enableCloudSync(dbA);
+
+    const routeFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const headers = new Headers(init?.headers);
+      headers.set('x-forwarded-for', freshIp());
+      if (url.startsWith('/api/sync/push')) {
+        return syncPush(new NextRequest(`${BASE}${url}`, { method: 'POST', headers, body: init?.body as string }));
+      }
+      if (url.startsWith('/api/sync/pull')) {
+        return syncPull(new NextRequest(`${BASE}${url}`, { headers }));
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    });
+    vi.stubGlobal('fetch', routeFetch);
+    vi.stubGlobal('navigator', { onLine: true });
+
+    await runSyncCycle(dbA);
+
+    // Phone B starts with its own dummy shop (different id and even newer updatedAt)
+    const dbB = new BolMunimDB(`test-restore-dst-${Date.now()}`);
+    await seedDatabase(dbB, new Date('2026-11-29T09:00:00.000Z'));
+    const seededB = (await dbB.shops.toArray())[0];
+    const dummyShop = {
+      ...seededB,
+      id: ulid(),
+      name: 'New Phone Dummy Shop',
+      updatedAt: '2026-11-30T01:00:00.000Z',
+    };
+    await dbB.shops.clear();
+    await dbB.shops.put(dummyShop);
+    expect(dummyShop.id).not.toBe(realShop.id);
+
+    const pushCallsBefore = routeFetch.mock.calls.filter(([u]) => String(u).includes('/push')).length;
+    const restored = await restoreFromVault(dbB, vaultKey);
+    const pushCallsAfter = routeFetch.mock.calls.filter(([u]) => String(u).includes('/push')).length;
+
+    expect(pushCallsAfter).toBe(pushCallsBefore);
+    expect(restored.key).toBe(vaultKey);
+    expect(restored.pulled).toBeGreaterThan(0);
+
+    const shopsB = await dbB.shops.toArray();
+    expect(shopsB).toHaveLength(1);
+    expect(shopsB[0].id).toBe(realShop.id);
+    expect(shopsB[0].name).toBe('Real Kirana Palace');
+    expect(shopsB[0].settings.cloudSyncConsent).toBe(true);
+    expect(await dbB.syncOutbox.count()).toBe(0);
+
+    // Ensure the server vault still holds only Phone A's shop (dummy shop was never pushed)
+    const verifyPull = await (await syncPull(pullReq(vaultKey))).json();
+    const pulledShopIds = verifyPull.data.changes
+      .filter((c: { table: string }) => c.table === 'shops')
+      .map((c: { payload: { id: string } }) => c.payload.id);
+    expect(pulledShopIds).not.toContain(dummyShop.id);
+
+    vi.unstubAllGlobals();
+    await dbA.delete();
+    await dbB.delete();
+  });
+
+  it('restoreFromVault keeps local data intact when vault is empty or pull fails', async () => {
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+    const db = new BolMunimDB(`test-restore-safe-${Date.now()}`);
+    await seedDatabase(db, new Date('2026-11-29T06:00:00.000Z'));
+    const existingShop = (await db.shops.toArray())[0];
+    const customerCount = await db.customers.count();
+
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      syncPull(new NextRequest(`${BASE}/api/sync/pull`, {
+        headers: { 'x-bolmunim-vault': generateVaultKey(), 'x-forwarded-for': freshIp() },
+      }))
+    ));
+
+    await expect(restoreFromVault(db, generateVaultKey())).rejects.toThrow(VaultRestoreError);
+    expect((await db.shops.toArray())[0].id).toBe(existingShop.id);
+    expect(await db.customers.count()).toBe(customerCount);
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('Server error', { status: 500 })));
+    await expect(restoreFromVault(db, generateVaultKey())).rejects.toThrow(VaultRestoreError);
+    expect((await db.shops.toArray())[0].id).toBe(existingShop.id);
+    expect(await db.customers.count()).toBe(customerCount);
+
+    vi.unstubAllGlobals();
     await db.delete();
   });
 });

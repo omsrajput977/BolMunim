@@ -1,7 +1,7 @@
 import { ulid } from 'ulid';
 import type { BolMunimDB } from '@/db/schema';
-import type { LedgerEntry, SyncOutbox } from '@/db/types';
-import { SYNC_TABLES, VAULT_HEADER, isSyncTable } from './syncTables';
+import type { LedgerEntry, Profile, Shop, SyncOutbox } from '@/db/types';
+import { SYNC_TABLES, type SyncTable, VAULT_HEADER, isSyncTable } from './syncTables';
 
 export interface PulledSyncChange {
   id: string;
@@ -16,6 +16,7 @@ const META_CURSOR = 'syncCursor';
 const PUSH_BATCH = 500;
 const MAX_PUSH_BATCHES_PER_CYCLE = 20;
 const MAX_PULL_PAGES_PER_CYCLE = 20;
+const MAX_RESTORE_PAGES = 100;
 
 /**
  * Pure merge rule per Section 10.2:
@@ -233,4 +234,174 @@ export async function runSyncCycle(db: BolMunimDB): Promise<{ pushed: number; pu
   }
 
   return { pushed, pulled };
+}
+
+export class VaultRestoreError extends Error {
+  constructor(
+    public readonly reason: 'invalid' | 'empty' | 'failed',
+    message: string
+  ) {
+    super(message);
+    this.name = 'VaultRestoreError';
+  }
+}
+
+export function restoreErrorKey(
+  err: unknown
+): 'sync.restore_invalid' | 'sync.restore_empty' | 'sync.restore_failed' {
+  if (err instanceof VaultRestoreError) {
+    if (err.reason === 'invalid') return 'sync.restore_invalid';
+    if (err.reason === 'empty') return 'sync.restore_empty';
+  }
+  return 'sync.restore_failed';
+}
+
+function foldPulledChanges(changes: PulledSyncChange[]): Record<SyncTable, Map<string, Record<string, unknown>>> {
+  const tables = Object.fromEntries(
+    SYNC_TABLES.map((name) => [name, new Map<string, Record<string, unknown>>()])
+  ) as Record<SyncTable, Map<string, Record<string, unknown>>>;
+
+  for (const ch of changes) {
+    if (!isSyncTable(ch.table) || !ch.payload || typeof ch.payload !== 'object') continue;
+    const rec = ch.payload as { id?: unknown; updatedAt?: string };
+    if (typeof rec.id !== 'string' || rec.id.length === 0) continue;
+
+    const tableMap = tables[ch.table];
+    if (ch.op === 'delete') {
+      tableMap.delete(rec.id);
+      continue;
+    }
+    if (ch.op !== 'put') continue;
+
+    if (ch.table === 'ledgerEntries') {
+      const existing = tableMap.get(rec.id) as LedgerEntry | undefined;
+      tableMap.set(
+        rec.id,
+        mergeLedgerEntryRecord(existing, ch.payload as LedgerEntry) as unknown as Record<string, unknown>
+      );
+      continue;
+    }
+
+    const existing = tableMap.get(rec.id) as { updatedAt?: string } | undefined;
+    if (shouldOverwriteByUpdatedAt(existing, rec)) {
+      tableMap.set(rec.id, ch.payload as Record<string, unknown>);
+    }
+  }
+
+  return tables;
+}
+
+/**
+ * Restore an existing vault onto this device WITHOUT pushing local onboarding
+ * dummy data first. Pulls every page into memory before modifying Dexie so an
+ * invalid/empty key or offline error never destroys local data.
+ */
+export async function restoreFromVault(
+  db: BolMunimDB,
+  restoreKey: string
+): Promise<{ key: string; pulled: number }> {
+  const key = restoreKey.trim();
+  if (!isValidVaultKey(key)) {
+    throw new VaultRestoreError('invalid', 'Invalid backup code');
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new VaultRestoreError('failed', 'Offline: cannot restore from cloud');
+  }
+
+  const allChanges: PulledSyncChange[] = [];
+  let cursor: { since?: string; after?: string } = {};
+
+  for (let page = 0; page < MAX_RESTORE_PAGES; page++) {
+    const qs = new URLSearchParams();
+    if (cursor.since) qs.set('since', cursor.since);
+    if (cursor.after) qs.set('after', cursor.after);
+
+    let res: Response;
+    try {
+      res = await fetch(`/api/sync/pull?${qs.toString()}`, {
+        headers: { [VAULT_HEADER]: key },
+      });
+    } catch {
+      throw new VaultRestoreError('failed', 'Failed to reach backup server');
+    }
+
+    if (!res.ok) {
+      throw new VaultRestoreError('failed', `Backup pull failed (${res.status})`);
+    }
+
+    const json = (await res.json()) as {
+      ok: boolean;
+      data?: {
+        changes: PulledSyncChange[];
+        cursor: { since: string; after: string };
+        hasMore: boolean;
+      };
+    };
+    if (!json.ok || !json.data) {
+      throw new VaultRestoreError('failed', 'Unexpected backup pull response');
+    }
+
+    allChanges.push(...json.data.changes);
+    cursor = json.data.cursor;
+    if (!json.data.hasMore) break;
+  }
+
+  if (allChanges.length === 0) {
+    throw new VaultRestoreError('empty', 'No backup records found for this code');
+  }
+
+  const tables = foldPulledChanges(allChanges);
+
+  // Deduplicate restored shops into a single active Shop with cloudSyncConsent enabled.
+  const pulledShops = Array.from(tables.shops.values()) as unknown as Shop[];
+  let winningShop: Shop | undefined;
+  for (const candidate of pulledShops) {
+    if (shouldOverwriteByUpdatedAt(winningShop, candidate)) {
+      winningShop = candidate;
+    }
+  }
+  if (!winningShop) {
+    const localShop = (await db.shops.toArray())[0];
+    if (localShop) winningShop = localShop;
+  }
+  tables.shops.clear();
+  if (winningShop) {
+    const updatedShop: Shop = {
+      ...winningShop,
+      settings: { ...winningShop.settings, cloudSyncConsent: true },
+    };
+    tables.shops.set(updatedShop.id, updatedShop as unknown as Record<string, unknown>);
+  }
+
+  const pulledProfiles = Array.from(tables.profiles.values()) as unknown as Profile[];
+  const ownerProfile =
+    pulledProfiles.find((p) => p.role === 'owner') ?? pulledProfiles[0];
+
+  let pulled = 0;
+  for (const name of SYNC_TABLES) {
+    pulled += tables[name].size;
+  }
+
+  const txTables = [...SYNC_TABLES.map((name) => db.table(name)), db.syncOutbox, db.appMeta];
+  await db.transaction('rw', txTables, async () => {
+    for (const name of SYNC_TABLES) {
+      await db.table(name).clear();
+      const rows = Array.from(tables[name].values());
+      if (rows.length > 0) {
+        await db.table(name).bulkPut(rows);
+      }
+    }
+    await db.syncOutbox.clear();
+    const metaEntries: { key: string; value: unknown }[] = [
+      { key: META_VAULT_KEY, value: key },
+      { key: META_CURSOR, value: cursor },
+      { key: 'onboardingDone', value: true },
+    ];
+    if (ownerProfile) {
+      metaEntries.push({ key: 'activeProfileId', value: ownerProfile.id });
+    }
+    await db.appMeta.bulkPut(metaEntries);
+  });
+
+  return { key, pulled };
 }

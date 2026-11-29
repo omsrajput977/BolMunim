@@ -129,6 +129,8 @@
     "restore_label": "New phone? Enter your backup code",
     "restore_button": "Restore records",
     "restore_invalid": "That code is not valid. Please check it.",
+    "restore_empty": "No backup found for that code.",
+    "restore_failed": "Could not reach backup server. Check internet and try again.",
     "restore_done": "{count} records restored.",
     "server_note": "Supabase is not connected on the server, so the backup only lasts until the server restarts (demo)."
   },
