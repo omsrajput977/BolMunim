@@ -196,5 +196,22 @@
     "upi": "Requires owner confirmation. Automated bank verification is out of prototype scope.",
     "tax_disclaimer": "This is a summary, not tax filing advice.",
     "passport_disclaimer": "Shop-reported data only; not a credit rating or loan approval."
+  },
+  "briefing": {
+    "title": "Today at a glance",
+    "greeting": "Good morning, starting today's books.",
+    "pending": "Total credit due Rs {amount}; {count} people are over {days} days.",
+    "no_pending": "No credit is due.",
+    "low_stock": "Running low: {names}.",
+    "expiry_line": "Expiry: {list}.",
+    "expired": "{name} has expired",
+    "expires_today": "{name} today",
+    "expires_tomorrow": "{name} tomorrow",
+    "expires_in": "{name} in {days} days",
+    "licence_in": "{type} renewal in {days} days.",
+    "licence_today": "{type} renewal is due today.",
+    "licence_overdue": "{type} renewal is overdue.",
+    "reminder_prefix": "Reminder:",
+    "all_clear": "Everything else looks fine."
   }
 }

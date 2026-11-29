@@ -407,6 +407,14 @@ function parseSingleClause(
     };
   }
 
+  // 2a. Morning briefing ("Aaj ka hisaab shuru")
+  if (
+    /\b(?:hisaab|hisab|din|dukaan)\s+shur(?:u|oo)\b/.test(norm) ||
+    /\b(?:subah ki report|aaj kya zaroori hai|good morning)\b/.test(norm)
+  ) {
+    return { type: 'DAY_BRIEFING', confidence: 0.94, slots: {} };
+  }
+
   // 2. Day close
   if (/\b(din ka hisaab band|day close|hisaab band karo)\b/.test(norm)) {
     const cashMatch = norm.match(/\bcash\s+(\d+(?:\.\d+)?)\b/);

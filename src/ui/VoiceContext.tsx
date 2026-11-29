@@ -27,6 +27,7 @@ import { WebSpeechTtsProvider, playSuccessChime } from '@/voice/webSpeechTts';
 import { clearLocalInboxQueue, createInboxStore } from '@/db/inboxStore';
 import { getOrCreateInboxKey, runSyncCycle } from '@/db/sync';
 import { importPublicOrder } from '@/domain/order';
+import { consumeDailyUrgentAlert } from '@/domain/briefing';
 import { parseWithRules } from '@/nlu/ruleParser';
 import { t } from '@/i18n';
 
@@ -224,6 +225,21 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
     [getActiveShopMeta]
   );
 
+  // Once a day, after a turn is finished (never mid-confirmation), add the
+  // urgent expiry/licence alert to what is spoken.
+  const withDailyAlert = useCallback(
+    async (text: string, state: DialogueSnapshot['state'], lang: Lang) => {
+      if (state.startsWith('AWAITING_') || state === 'ERROR') return text;
+      try {
+        const alert = await consumeDailyUrgentAlert(db, lang);
+        return alert ? [text, alert].filter(Boolean).join(' ') : text;
+      } catch {
+        return text;
+      }
+    },
+    [db]
+  );
+
   // 8-second silence auto-cancel on AWAITING_* states (Section 6.2)
   const scheduleAwaitTimeout = useCallback(
     (nextState: DialogueSnapshot['state']) => {
@@ -304,8 +320,9 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
         router.push(res.navigateTo);
       }
 
-      if (res.speakText) {
-        await speakText(res.speakText);
+      const toSpeak = await withDailyAlert(res.speakText, res.snapshot.state, meta.lang);
+      if (toSpeak) {
+        await speakText(toSpeak);
       }
     },
     [
@@ -316,6 +333,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       scheduleAwaitTimeout,
       scheduleUndoWindowTimeout,
       speakText,
+      withDailyAlert,
     ]
   );
 
@@ -346,8 +364,9 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       if (res.navigateTo) {
         router.push(res.navigateTo);
       }
-      if (res.speakText) {
-        await speakText(res.speakText, meta.lang);
+      const toSpeak = await withDailyAlert(res.speakText, res.snapshot.state, meta.lang);
+      if (toSpeak) {
+        await speakText(toSpeak, meta.lang);
       }
     },
     [
@@ -358,6 +377,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       scheduleAwaitTimeout,
       scheduleUndoWindowTimeout,
       speakText,
+      withDailyAlert,
     ]
   );
 

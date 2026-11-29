@@ -196,5 +196,22 @@
     "upi": "मालकाची खात्री आवश्यक आहे. बँक पडताळणी प्रोटोटाइपमध्ये नाही.",
     "tax_disclaimer": "हा केवळ सारांश आहे, कर सल्ला नाही.",
     "passport_disclaimer": "दुकानाने नोंदवलेला डेटा; हे क्रेडिट रेटिंग किंवा कर्ज मंजुरी नाही."
+  },
+  "briefing": {
+    "title": "आजच्या महत्त्वाच्या गोष्टी",
+    "greeting": "नमस्कार, आजचा हिशोब सुरू.",
+    "pending": "एकूण उधारी बाकी {amount} रुपये; {count} जणांची {days} दिवसांपेक्षा जास्त.",
+    "no_pending": "कोणाचीही उधारी बाकी नाही.",
+    "low_stock": "कमी स्टॉक: {names}.",
+    "expiry_line": "एक्सपायरी: {list}.",
+    "expired": "{name} एक्सपायर झाले",
+    "expires_today": "{name} आज",
+    "expires_tomorrow": "{name} उद्या",
+    "expires_in": "{name} {days} दिवसांत",
+    "licence_in": "{type} नूतनीकरण {days} दिवसांत.",
+    "licence_today": "{type} नूतनीकरण आज आहे.",
+    "licence_overdue": "{type} नूतनीकरणाची तारीख उलटली.",
+    "reminder_prefix": "लक्षात ठेवा:",
+    "all_clear": "बाकी सगळे ठीक आहे."
   }
 }

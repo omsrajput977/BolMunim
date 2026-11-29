@@ -10,7 +10,9 @@ const DEMO_GROUPS = [
   {
     title: 'Bol-Khata',
     phrases: [
+      'Aaj ka hisaab shuru',
       'Sharma ji ke 350 udhaar likho',
+      'Sharma ji ne 200 diye aur Verma ji ke 100 udhaar likho',
       'Sharma ji ne 200 diye',
       'Verma ji ne 150 UPI se bheje',
       'aaj 12 packet Maggi bika 168 cash',

@@ -49,6 +49,7 @@ export type IntentType =
   | 'QUERY_PEAK_HOURS'
   | 'QUERY_EXPENSES'
   | 'DAY_CLOSE'
+  | 'DAY_BRIEFING'
   | 'EXPORT_REPORT'
   | 'SET_LICENSE_REMINDER'
   | 'UNDO'

@@ -196,5 +196,22 @@
     "upi": "पक्का करने के लिए मालिक की पुष्टि ज़रूरी है। बैंक वेरिफिकेशन प्रोटोटाइप सीमा से बाहर है।",
     "tax_disclaimer": "यह सारांश है, टैक्स फाइलिंग सलाह नहीं।",
     "passport_disclaimer": "यह दुकान द्वारा दर्ज किया गया डेटा है, क्रेडिट रेटिंग या लोन मंजूरी नहीं।"
+  },
+  "briefing": {
+    "title": "आज की ज़रूरी बातें",
+    "greeting": "नमस्ते, आज का हिसाब शुरू।",
+    "pending": "कुल उधार बाकी {amount} रुपये, {count} लोगों का {days} दिन से ज़्यादा।",
+    "no_pending": "किसी का उधार बाकी नहीं है।",
+    "low_stock": "कम स्टॉक: {names}।",
+    "expiry_line": "एक्सपायरी: {list}।",
+    "expired": "{name} एक्सपायर हो चुका",
+    "expires_today": "{name} आज",
+    "expires_tomorrow": "{name} कल",
+    "expires_in": "{name} {days} दिन में",
+    "licence_in": "{type} रिन्यूअल {days} दिन में।",
+    "licence_today": "{type} रिन्यूअल आज है।",
+    "licence_overdue": "{type} रिन्यूअल की तारीख निकल गई।",
+    "reminder_prefix": "याद रहे:",
+    "all_clear": "बाकी सब ठीक है।"
   }
 }

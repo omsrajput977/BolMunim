@@ -60,6 +60,7 @@ Hisaab (insights)
 - `QUERY_SALES`: period, summary? (true for "hafte ka summary")
 - `QUERY_TOP_ITEMS`: period, metric (qty default)
 - `QUERY_EXPENSES`: period, category?
+- `DAY_BRIEFING` (aaj ka hisaab shuru, din shuru, subah ki report): no slots
 - `DAY_CLOSE` (din ka hisaab band karo): cashCountedPaise?, upiTotalPaise?, openingCashPaise?
 - `EXPORT_REPORT`: type (gst_summary | passport | invoice | statement), period?, customer?
 - `SET_LICENSE_REMINDER`: licenseType, dueDate

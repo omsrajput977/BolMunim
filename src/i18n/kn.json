@@ -196,5 +196,22 @@
     "upi": "ಮಾಲೀಕರ ದೃಢೀಕರಣ ಅಗತ್ಯ. ಬ್ಯಾಂಕ್ ಪರಿಶೀಲನೆ ವ್ಯಾಪ್ತಿಯ ಹೊರಗಿದೆ.",
     "tax_disclaimer": "ಇದು ಸಾರಾಂಶ ಮಾತ್ರ, ತೆರಿಗೆ ಸಲಹೆಯಲ್ಲ.",
     "passport_disclaimer": "ಅಂಗಡಿ ದಾಖಲಿಸಿದ ಮಾಹಿತಿ ಮಾತ್ರ; ಸಾಲ ಅನುಮೋದನೆಯಲ್ಲ."
+  },
+  "briefing": {
+    "title": "ಇಂದಿನ ಮುಖ್ಯ ವಿಷಯಗಳು",
+    "greeting": "ನಮಸ್ಕಾರ, ಇಂದಿನ ಲೆಕ್ಕ ಶುರು.",
+    "pending": "ಒಟ್ಟು ಸಾಲ ಬಾಕಿ {amount} ರೂಪಾಯಿ; {count} ಜನರದ್ದು {days} ದಿನಕ್ಕಿಂತ ಹೆಚ್ಚು.",
+    "no_pending": "ಯಾರದ್ದೂ ಸಾಲ ಬಾಕಿ ಇಲ್ಲ.",
+    "low_stock": "ಕಡಿಮೆ ಸ್ಟಾಕ್: {names}.",
+    "expiry_line": "ಎಕ್ಸ್‌ಪೈರಿ: {list}.",
+    "expired": "{name} ಅವಧಿ ಮುಗಿದಿದೆ",
+    "expires_today": "{name} ಇಂದು",
+    "expires_tomorrow": "{name} ನಾಳೆ",
+    "expires_in": "{name} {days} ದಿನದಲ್ಲಿ",
+    "licence_in": "{type} ನವೀಕರಣ {days} ದಿನದಲ್ಲಿ.",
+    "licence_today": "{type} ನವೀಕರಣ ಇಂದು.",
+    "licence_overdue": "{type} ನವೀಕರಣದ ದಿನಾಂಕ ಮೀರಿದೆ.",
+    "reminder_prefix": "ನೆನಪಿರಲಿ:",
+    "all_clear": "ಉಳಿದದ್ದೆಲ್ಲ ಸರಿ ಇದೆ."
   }
 }

@@ -86,6 +86,7 @@ import {
 import { formatPhoneGrouped } from '@/i18n/format';
 import { numberToWords } from '@/i18n/numberToWords';
 import { SUPPORTED_LANGS, t } from '@/i18n';
+import { buildDailyBriefing, renderBriefing } from '@/domain/briefing';
 
 export type DialogueStateName =
   | 'IDLE'
@@ -850,6 +851,40 @@ async function prepareIntentForDialogue(
         navigateTo: `/customers/${res.entity.id}`,
       };
     }
+  }
+
+  if (intent.type === 'DAY_BRIEFING') {
+    const [movements, batches, licences] = await Promise.all([
+      db.stockMovements.toArray(),
+      db.stockBatches.toArray(),
+      db.licenseReminders.toArray(),
+    ]);
+    const briefing = buildDailyBriefing({
+      customers,
+      entries,
+      items,
+      movements,
+      batches,
+      licences,
+      nowDate,
+      overdueAfterDays: settings.overdueAfterDays,
+    });
+    const reply = renderBriefing(lang, briefing);
+    // The full briefing covers today's urgent alert, so do not repeat it.
+    await db.appMeta.put({ key: 'dailyAlertDate', value: briefing.date });
+    return {
+      snapshot: {
+        ...prev,
+        state: 'SPEAKING',
+        pending: null,
+        lastSpokenText: reply,
+        lastParseResult: parsed,
+        consecutiveErrors: 0,
+        lastQueryResult: { title: t(lang, 'briefing.title'), body: reply },
+      },
+      speakText: reply,
+      didSave: false,
+    };
   }
 
   if (intent.type === 'QUERY_PENDING') {
