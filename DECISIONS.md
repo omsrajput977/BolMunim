@@ -116,3 +116,9 @@ This document records implementation choices made where the specification allows
 32. **Devanagari loanword canonicalization & free-tier AI parity (`src/nlu/normaliser.ts`, `src/nlu/llmClient.ts`, `app/api/stt-file/route.ts`)**
     - Common Chrome `hi-IN` Devanagari spellings (`रुपए`, `पैकेट`, `ऑर्डर`, `स्टॉक`, `यूपीआई`, `कैंसिल`, `हाँ जी`) map cleanly to rule tokens before phonetic transliteration.
     - Alongside Anthropic's structured SDK path, Google Gemini (`x-goog-api-key`, `gemini-2.5-flash`) enforces `PARSE_RESULT_JSON_SCHEMA`, and Groq (`llama-3.3-70b-versatile` for `/api/parse`, `whisper-large-v3-turbo` for `/api/stt-file`) provides recurring free-tier parity without duplicating OpenAI-compatible clients.
+
+33. **Safe vault restore, reactive inbox subscription, and IST/health consistency (`src/db/sync.ts`, `src/ui/VoiceContext.tsx`, `src/domain/briefing.ts`, `src/i18n/format.ts`)**
+    - Restoring an existing vault uses `restoreFromVault`, pulling every page before replacing local `SYNC_TABLES` atomically and keeping a single `Shop` row instead of queueing onboarding dummy data into the vault.
+    - `VoiceContext` observes `db.shops` reactively via `useLiveQuery` so public orders arrive immediately after onboarding without a browser reload, while `/api/inbox/[slug]` + `inboxStore` support free-text orders, regional unit aliases from `synonyms.units`, and visible server validation errors.
+    - All `wa.me` links use shared `formatWhatsAppUrl`, and licence countdowns, home alert windows, and Settings exports use IST dates (`istDateString`) alongside visible `/api/health` provider diagnostics.
+

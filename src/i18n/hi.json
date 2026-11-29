@@ -433,6 +433,12 @@
     "dates_help": "त्योहार की तारीख हर साल बदलती है। पंचांग या कैलेंडर से देखकर डालें; ऐप अंदाज़ा नहीं लगाता।"
   },
   "settings": {
+    "service_ai": "वॉइस AI: {status}",
+    "service_audio": "ऑडियो STT: {status}",
+    "service_cloud": "क्लाउड DB: {status}",
+    "status_on": "चालू",
+    "status_off": "बंद",
+    "status_demo": "डेमो मेमोरी",
     "voice_speed": "बोलने की रफ़्तार ({rate}x)",
     "fast_mode": "तेज़ मोड (₹500 तक)",
     "fast_mode_help": "छोटी रकम और पक्का नाम हो तो बिना पूछे लिखें; 10 सेकंड का Undo रहेगा।",

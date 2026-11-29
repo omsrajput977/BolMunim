@@ -433,6 +433,12 @@
     "dates_help": "Festival dates change every year. Enter them from your calendar; the app does not guess."
   },
   "settings": {
+    "service_ai": "Voice AI: {status}",
+    "service_audio": "Audio STT: {status}",
+    "service_cloud": "Cloud DB: {status}",
+    "status_on": "Connected",
+    "status_off": "Off",
+    "status_demo": "Demo memory",
     "voice_speed": "Voice speed ({rate}x)",
     "fast_mode": "Fast mode (up to ₹500)",
     "fast_mode_help": "Save small amounts for a clearly matched name without asking; the 10 s undo stays.",

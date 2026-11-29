@@ -433,6 +433,12 @@
     "dates_help": "सणांच्या तारखा दरवर्षी बदलतात. पंचांग पाहून टाका."
   },
   "settings": {
+    "service_ai": "व्हॉइस AI: {status}",
+    "service_audio": "ऑडिओ STT: {status}",
+    "service_cloud": "क्लाउड DB: {status}",
+    "status_on": "सुरू",
+    "status_off": "बंद",
+    "status_demo": "डेमो मेमरी",
     "voice_speed": "बोलण्याचा वेग ({rate}x)",
     "fast_mode": "जलद मोड (₹500 पर्यंत)",
     "fast_mode_help": "लहान रक्कम आणि नक्की नाव असल्यास न विचारता लिहा; 10 सेकंदांचा Undo राहील.",

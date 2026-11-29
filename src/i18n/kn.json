@@ -433,6 +433,12 @@
     "dates_help": "ಹಬ್ಬದ ದಿನಾಂಕ ಪ್ರತಿ ವರ್ಷ ಬದಲಾಗುತ್ತದೆ. ಪಂಚಾಂಗ ನೋಡಿ ಹಾಕಿ."
   },
   "settings": {
+    "service_ai": "ಧ್ವನಿ AI: {status}",
+    "service_audio": "ಆಡಿಯೋ STT: {status}",
+    "service_cloud": "ಕ್ಲೌಡ್ DB: {status}",
+    "status_on": "ಸಂಪರ್ಕಿತ",
+    "status_off": "ಆಫ್",
+    "status_demo": "ಡೆಮೊ ಮೆಮೊರಿ",
     "voice_speed": "ಮಾತಿನ ವೇಗ ({rate}x)",
     "fast_mode": "ವೇಗದ ಮೋಡ್ (₹500 ವರೆಗೆ)",
     "fast_mode_help": "ಸಣ್ಣ ಮೊತ್ತ, ಸ್ಪಷ್ಟ ಹೆಸರು ಇದ್ದರೆ ಕೇಳದೆ ಬರೆಯಿರಿ; 10 ಸೆಕೆಂಡ್ Undo ಇರುತ್ತದೆ.",

@@ -3,7 +3,14 @@ import { BolMunimDB } from '@/db/schema';
 import { seedDatabase } from '@/data/seed';
 import { parseWithRules } from '@/nlu/ruleParser';
 import { createInitialDialogueSnapshot, processTranscriptTurn } from '@/dialogue/stateMachine';
-import { buildDailyBriefing, consumeDailyUrgentAlert, renderBriefing, renderUrgentAlert } from '@/domain/briefing';
+import {
+  buildDailyBriefing,
+  consumeDailyUrgentAlert,
+  daysBetweenIstDates,
+  istDateString,
+  renderBriefing,
+  renderUrgentAlert,
+} from '@/domain/briefing';
 
 // 11:30 IST. Seed: Bread expires tomorrow, Dahi in 2 days, Maggi and Good Day
 // are low, FSSAI is due in 20 days.
@@ -71,5 +78,12 @@ describe('morning briefing', () => {
     const nextDay = new Date(NOW.getTime() + 24 * 3600 * 1000);
     expect(await consumeDailyUrgentAlert(db, 'en', nextDay)).toContain('Bread today');
     await db.delete();
+  });
+
+  it('computes IST date and licence daysLeft cleanly across late-night UTC boundary (01:30 IST)', () => {
+    const lateUtc = new Date('2026-11-29T20:00:00.000Z'); // 01:30 IST on 2026-11-30
+    expect(lateUtc.toISOString().slice(0, 10)).toBe('2026-11-29');
+    expect(istDateString(lateUtc)).toBe('2026-11-30');
+    expect(daysBetweenIstDates(istDateString(lateUtc), '2026-12-05')).toBe(5);
   });
 });

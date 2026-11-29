@@ -433,6 +433,12 @@
     "dates_help": "பண்டிகை தேதி ஒவ்வொரு ஆண்டும் மாறும். நாட்காட்டியைப் பார்த்து இடவும்."
   },
   "settings": {
+    "service_ai": "குரல் AI: {status}",
+    "service_audio": "ஆடியோ STT: {status}",
+    "service_cloud": "கிளவுட் DB: {status}",
+    "status_on": "இணைக்கப்பட்டது",
+    "status_off": "ஆஃப்",
+    "status_demo": "டெமோ நினைவகம்",
     "voice_speed": "பேச்சு வேகம் ({rate}x)",
     "fast_mode": "வேக முறை (₹500 வரை)",
     "fast_mode_help": "சிறிய தொகை, தெளிவான பெயர் என்றால் கேட்காமல் பதிவு; 10 வினாடி Undo உண்டு.",

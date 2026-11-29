@@ -13,6 +13,7 @@ import {
   getStockOnHand,
 } from '@/domain/ledger';
 import { reverseLedgerGroup } from '@/db/outbox';
+import { istDateString } from '@/domain/briefing';
 import { formatLocalDate, formatLocalTime, formatPaise } from '@/i18n/format';
 import { t } from '@/i18n';
 import { entrySubtitle, entryTitle } from '@/i18n/labels';
@@ -77,7 +78,7 @@ export default function HomePage() {
     return stock <= item.lowStockLevel;
   }).length;
 
-  const sevenDaysAhead = new Date(now.getTime() + 7 * 86400000).toISOString().slice(0, 10);
+  const sevenDaysAhead = istDateString(new Date(now.getTime() + 7 * 86400000));
   const expiringCount = batches.filter((b) => b.qty > 0 && b.expiryDate <= sevenDaysAhead).length;
 
   const overdueCount = customers.filter((c) => {
@@ -85,7 +86,7 @@ export default function HomePage() {
     return ageing.balancePaise > 0 && ageing.oldestUnpaidDays >= overdueAfterDays;
   }).length;
 
-  const thirtyDaysAhead = new Date(now.getTime() + 30 * 86400000).toISOString().slice(0, 10);
+  const thirtyDaysAhead = istDateString(new Date(now.getTime() + 30 * 86400000));
   const licenseCount = licenses.filter((l) => l.dueDate <= thirtyDaysAhead).length;
 
   const custById = new Map(customers.map((c) => [c.id, c]));

@@ -27,7 +27,7 @@ export function istDateString(date: Date): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(date);
 }
 
-function daysBetweenIstDates(fromIst: string, toIst: string): number {
+export function daysBetweenIstDates(fromIst: string, toIst: string): number {
   return Math.round((Date.parse(toIst) - Date.parse(fromIst)) / DAY_MS);
 }
 

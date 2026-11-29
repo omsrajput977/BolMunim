@@ -9,6 +9,7 @@ import { clearAllDatabaseData, seedDatabase } from '@/data/seed';
 import type { Lang } from '@/db/types';
 import { SUPPORTED_LANGS, t } from '@/i18n';
 import { useVoice } from '@/ui/VoiceContext';
+import { istDateString } from '@/domain/briefing';
 import {
   disableCloudSync,
   enableCloudSync,
@@ -34,10 +35,18 @@ export default function SettingsPage() {
   const shop = shops[0];
   const lang: Lang = shop?.language ?? 'hi';
 
-  const [health, setHealth] = useState<{ llm: boolean; sttFile: boolean; supabase: boolean }>({
+  const [health, setHealth] = useState<{
+    llm: boolean;
+    sttFile: boolean;
+    supabase: boolean;
+    llmProvider: string | null;
+    sttFileProvider: string | null;
+  }>({
     llm: false,
     sttFile: false,
     supabase: false,
+    llmProvider: null,
+    sttFileProvider: null,
   });
   const [newHelperName, setNewHelperName] = useState('');
   const [dangerAction, setDangerAction] = useState<'delete' | 'demo' | null>(null);
@@ -136,7 +145,7 @@ export default function SettingsPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `bolmunim-export-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `bolmunim-export-${istDateString(new Date())}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -164,7 +173,7 @@ export default function SettingsPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `bolmunim-ledger-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `bolmunim-ledger-${istDateString(new Date())}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -192,13 +201,54 @@ export default function SettingsPage() {
 
   return (
     <div className="p-4 space-y-6">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-[28px] font-bold">{t(lang, 'nav.settings')}</h2>
-        {!health.llm && (
-          <span className="px-2.5 py-1 rounded-bahi bg-amber-50 border border-warn/40 text-warn text-xs font-bold">
-            {t(lang, 'common.basic_mode')}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-[28px] font-bold">{t(lang, 'nav.settings')}</h2>
+          {!health.llm && (
+            <span className="px-2.5 py-1 rounded-bahi bg-amber-50 border border-warn/40 text-warn text-xs font-bold">
+              {t(lang, 'common.basic_mode')}
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-1.5 text-xs" data-testid="settings-health-status">
+          <span
+            className={`px-2 py-0.5 rounded-bahi border font-bold ${
+              health.llm
+                ? 'bg-emerald-50 border-ok/40 text-ok'
+                : 'bg-amber-50 border-warn/40 text-warn'
+            }`}
+          >
+            {t(lang, 'settings.service_ai', {
+              status: health.llm
+                ? health.llmProvider || t(lang, 'settings.status_on')
+                : t(lang, 'common.basic_mode'),
+            })}
           </span>
-        )}
+          <span
+            className={`px-2 py-0.5 rounded-bahi border font-bold ${
+              health.sttFile
+                ? 'bg-emerald-50 border-ok/40 text-ok'
+                : 'bg-white border-rule text-ink/75'
+            }`}
+          >
+            {t(lang, 'settings.service_audio', {
+              status: health.sttFile
+                ? health.sttFileProvider || t(lang, 'settings.status_on')
+                : t(lang, 'settings.status_off'),
+            })}
+          </span>
+          <span
+            className={`px-2 py-0.5 rounded-bahi border font-bold ${
+              health.supabase
+                ? 'bg-emerald-50 border-ok/40 text-ok'
+                : 'bg-amber-50 border-warn/40 text-warn'
+            }`}
+          >
+            {t(lang, 'settings.service_cloud', {
+              status: health.supabase ? t(lang, 'settings.status_on') : t(lang, 'settings.status_demo'),
+            })}
+          </span>
+        </div>
       </div>
 
       <section className="space-y-2">

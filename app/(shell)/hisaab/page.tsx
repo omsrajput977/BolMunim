@@ -18,6 +18,7 @@ import { buildGstSummaryReport, formatGstSummaryText } from '@/reports/gstSummar
 import { buildB2BInvoice, formatInvoiceText } from '@/reports/invoice';
 import { buildFinancialPassport } from '@/reports/passport';
 import { getUpcomingFestivals, listFestivals } from '@/domain/festivals';
+import { daysBetweenIstDates, istDateString } from '@/domain/briefing';
 import { getStockOnHand } from '@/domain/ledger';
 import { formatLocalDate, formatLocalTime, formatPaise } from '@/i18n/format';
 import { t } from '@/i18n';
@@ -77,6 +78,7 @@ export default function HisaabPage() {
   }
 
   const now = new Date();
+  const todayIst = istDateString(now);
   const report = computeHisaabReport(entries, items, period, now);
   const dayClosePreview = computeDayClosePreview(shop, entries, now);
   const itemsNeedingCost = getItemsNeedingCost(items, entries);
@@ -490,9 +492,7 @@ export default function HisaabPage() {
         {licenses
           .map((reminder) => ({
             reminder,
-            daysLeft: Math.round(
-              (Date.parse(reminder.dueDate) - Date.parse(now.toISOString().slice(0, 10))) / 86400000
-            ),
+            daysLeft: daysBetweenIstDates(todayIst, reminder.dueDate),
           }))
           .sort((a, b) => a.daysLeft - b.daysLeft)
           .map(({ reminder, daysLeft }) => (
@@ -534,7 +534,7 @@ export default function HisaabPage() {
             <input
               type="date"
               value={licenceDate}
-              min={now.toISOString().slice(0, 10)}
+              min={todayIst}
               onChange={(e) => setLicenceDate(e.target.value)}
               className="w-full min-h-[48px] px-2 rounded-bahi border border-rule bg-white"
             />
