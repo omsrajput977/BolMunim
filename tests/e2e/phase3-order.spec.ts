@@ -79,4 +79,33 @@ test.describe('Phase 3 E2E: Bol-Order Voice Notes, Delivery Settlement & Public 
     await expect(page.getByTestId('order-card-Rohan')).toContainText('₹220');
     expect(errors).toEqual([]);
   });
+
+  test('E2E 7b: public order received immediately after onboarding via client-side nav without reload', async ({
+    context,
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await completeOnboardingWithDemo(page);
+    // Navigate via bottom nav Link (no full page reload) so VoiceContext remains mounted from onboarding
+    await page.locator('nav a[href="/order"]').click();
+    await expect(page.getByTestId('public-order-link')).toHaveAttribute(
+      'href',
+      /^\/order\/sai-kirana\?to=[0-9a-f]{32}$/
+    );
+
+    const publicPath = (await page.getByTestId('public-order-link').getAttribute('href'))!;
+    const publicPage = await context.newPage();
+    await publicPage.goto(publicPath);
+    await publicPage.getByTestId('public-customer-name').fill('Meena');
+    await publicPage.getByTestId('public-order-transcript').fill('1 kilo chawal');
+    await publicPage.getByTestId('public-order-submit').click();
+    await expect(publicPage.getByTestId('public-order-thankyou')).toBeVisible();
+    await publicPage.close();
+
+    await expect(page.getByTestId('order-card-Meena')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId('order-card-Meena')).toContainText('₹55');
+    expect(errors).toEqual([]);
+  });
 });

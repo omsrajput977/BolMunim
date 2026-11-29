@@ -9,6 +9,7 @@ import React, {
   useState,
 } from 'react';
 import { useRouter } from 'next/navigation';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { ulid } from 'ulid';
 import { getDb } from '@/db/schema';
 import type { Lang, VoiceLog } from '@/db/types';
@@ -68,6 +69,8 @@ export function useVoice(): VoiceContextValue {
 export function VoiceProvider({ children }: { children: React.ReactNode }) {
   const db = getDb();
   const router = useRouter();
+  const shops = useLiveQuery(() => db.shops.toArray(), [], []);
+  const activeSlug = shops[0]?.slug ?? '';
   const [snapshot, setSnapshot] = useState<DialogueSnapshot>(
     createInitialDialogueSnapshot
   );
@@ -142,13 +145,24 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
-    // Subscribe to public order inbox (BroadcastChannel + /api/inbox/[slug] polling)
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      if (awaitTimeoutRef.current) clearTimeout(awaitTimeoutRef.current);
+      if (undoTimeoutRef.current) clearTimeout(undoTimeoutRef.current);
+    };
+  }, [db, processQueuedOfflineVoices]);
+
+  // Subscribe to public order inbox reactively once a shop exists (including post-onboarding without reload)
+  useEffect(() => {
+    if (!activeSlug) return;
+    let cancelled = false;
     let unsubInbox: (() => void) | null = null;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     const store = createInboxStore(false);
 
     const ingestOrders = async (slug: string, ordersToSave: unknown[]) => {
-      if (ordersToSave.length === 0) return;
+      if (cancelled || ordersToSave.length === 0) return;
       let added = 0;
       for (const ord of ordersToSave) {
         if (await importPublicOrder(db, ord)) added++;
@@ -164,14 +178,15 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    Promise.all([db.shops.toArray(), getOrCreateInboxKey(db)]).then(([shops, inboxKey]) => {
-      const slug = shops[0]?.slug;
-      if (!slug) return;
+    getOrCreateInboxKey(db).then((inboxKey) => {
+      if (cancelled) return;
       const pull = () =>
-        store.pullPending(slug, undefined, inboxKey).then((pending) => ingestOrders(slug, pending));
+        store
+          .pullPending(activeSlug, undefined, inboxKey)
+          .then((pending) => ingestOrders(activeSlug, pending));
       pull();
-      unsubInbox = store.subscribe(slug, (ord) => {
-        ingestOrders(slug, [ord]);
+      unsubInbox = store.subscribe(activeSlug, (ord) => {
+        ingestOrders(activeSlug, [ord]);
       });
       pollTimer = setInterval(() => {
         if (navigator.onLine) pull();
@@ -179,14 +194,11 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
     });
 
     return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-      if (awaitTimeoutRef.current) clearTimeout(awaitTimeoutRef.current);
-      if (undoTimeoutRef.current) clearTimeout(undoTimeoutRef.current);
+      cancelled = true;
       if (unsubInbox) unsubInbox();
       if (pollTimer) clearInterval(pollTimer);
     };
-  }, [db, processQueuedOfflineVoices]);
+  }, [db, activeSlug]);
 
   const clearAwaitTimer = useCallback(() => {
     if (awaitTimeoutRef.current) {
