@@ -89,6 +89,8 @@ export interface ShopSettings {
   targetMarginPct: number;
   nativeDigits?: boolean;
   cloudSyncConsent?: boolean;
+  /** Festival dates the owner confirmed, by festivals.json id (YYYY-MM-DD). */
+  festivalDates?: Record<string, string>;
 }
 
 export interface Shop {

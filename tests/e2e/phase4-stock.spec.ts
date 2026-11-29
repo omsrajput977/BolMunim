@@ -38,10 +38,10 @@ test.describe('Phase 4 E2E: Bol-Stock Low Stock, Supplier Order & Delivery Misma
     await page.getByTestId('confirm-receive-btn').click();
 
     await expect(page.getByTestId('delivery-mismatch-notice')).toContainText(
-      'ordered 5, received 4 (1 short)'
+      '5 मँगाए, 4 आए (1 कम)'
     );
     await expect(page.getByTestId('supplier-order-Ramesh Traders')).toContainText(
-      'PARTIALLY_RECEIVED'
+      'कुछ माल आया'
     );
     expect(errors).toEqual([]);
   });

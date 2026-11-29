@@ -33,14 +33,14 @@ test.describe('Phase 3 E2E: Bol-Order Voice Notes, Delivery Settlement & Public 
 
     // Switch to Delivery board and step through PACKED -> OUT_FOR_DELIVERY -> DELIVERED -> settle Credit
     await page.getByTestId('order-tab-delivery').click();
-    await page.getByTestId('board-order-Gupta ji').getByRole('button', { name: 'Pack ho gaya' }).click();
-    await page.getByTestId('board-order-Gupta ji').getByRole('button', { name: 'Nikal gaya' }).click();
+    await page.getByTestId('board-order-Gupta ji').getByRole('button', { name: 'पैक हो गया' }).click();
+    await page.getByTestId('board-order-Gupta ji').getByRole('button', { name: 'निकल गया' }).click();
     await page.getByTestId('deliver-order-Gupta ji').click();
 
     await expect(page.getByTestId('order-settle-modal')).toBeVisible();
     await page.getByTestId('settle-credit-btn').click();
     await expect(page.getByTestId('order-settle-modal')).toBeHidden();
-    await expect(page.getByTestId('board-order-Gupta ji')).toContainText('Settled: credit');
+    await expect(page.getByTestId('board-order-Gupta ji')).toContainText('हिसाब हो गया: उधार');
 
     // Back to Home: Gupta ji's balance updated by +365 -> ₹665!
     await page.goto('/');

@@ -25,12 +25,12 @@ import { t } from '@/i18n';
 import { useVoice } from '@/ui/VoiceContext';
 import { AlertIcon } from '@/ui/Icons';
 
-const STATUS_COLUMNS: { status: CustomerOrderStatus; label: string }[] = [
-  { status: 'CONFIRMED', label: 'Confirmed' },
-  { status: 'PACKED', label: 'Packed' },
-  { status: 'OUT_FOR_DELIVERY', label: 'Out for delivery' },
-  { status: 'DELIVERED', label: 'Delivered' },
-  { status: 'PAID', label: 'Paid' },
+const STATUS_COLUMNS: CustomerOrderStatus[] = [
+  'CONFIRMED',
+  'PACKED',
+  'OUT_FOR_DELIVERY',
+  'DELIVERED',
+  'PAID',
 ];
 
 export default function OrderPage() {
@@ -88,7 +88,8 @@ export default function OrderPage() {
     items,
     entries,
     shop?.name ?? 'BolMunim',
-    new Date()
+    new Date(),
+    { festivalDates: shop?.settings.festivalDates, lang }
   );
 
   const handleConfirmOrder = async (order: CustomerOrder) => {
@@ -143,10 +144,10 @@ export default function OrderPage() {
       if (json.ok && json.data?.transcript) {
         setNoteTranscript(json.data.transcript);
       } else {
-        setNoteTranscript(json.error || 'Could not transcribe audio file.');
+        setNoteTranscript(t(lang, 'order.stt_failed'));
       }
     } catch {
-      setNoteTranscript('Offline: please paste voice note transcript.');
+      setNoteTranscript(t(lang, 'order.stt_offline'));
     } finally {
       setUploadingAudio(false);
     }
@@ -164,7 +165,7 @@ export default function OrderPage() {
   };
 
   const shareWaHref = `https://wa.me/?text=${encodeURIComponent(
-    `${shop?.name ?? 'BolMunim'} — Bolke order karein: ${sharePublicUrl}`
+    `${shop?.name ?? 'BolMunim'} — ${t(lang, 'order.share_text')} ${sharePublicUrl}`
   )}`;
 
   // Check credit warning when settling an order on credit
@@ -200,7 +201,7 @@ export default function OrderPage() {
             href="/shop/qr"
             className="min-h-[44px] px-3 rounded-bahi border border-ink font-bold text-sm inline-flex items-center"
           >
-            QR Poster
+            {t(lang, 'order.qr_poster')}
           </Link>
           <button
             type="button"
@@ -208,7 +209,7 @@ export default function OrderPage() {
             onClick={() => setAddNoteOpen(true)}
             className="min-h-[44px] px-3 rounded-bahi bg-ink text-paper font-bold text-sm"
           >
-            + Voice note
+            + {t(lang, 'order.voice_note')}
           </button>
         </div>
       </div>
@@ -216,7 +217,7 @@ export default function OrderPage() {
       {/* Share public order link banner */}
       <div className="p-3 rounded-bahi border border-rule bg-white flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <div className="text-xs text-ink/75">Customer order link</div>
+          <div className="text-xs text-ink/75">{t(lang, 'order.link_title')}</div>
           <Link
             href={publicOrderPath}
             data-testid="public-order-link"
@@ -231,7 +232,7 @@ export default function OrderPage() {
           rel="noopener noreferrer"
           className="min-h-[44px] px-3 rounded-bahi bg-ok text-paper font-bold text-xs inline-flex items-center shrink-0"
         >
-          Share on WhatsApp
+          {t(lang, 'order.share_whatsapp')}
         </a>
       </div>
 
@@ -245,7 +246,7 @@ export default function OrderPage() {
             tab === 'inbox' ? 'bg-ink text-paper border-ink' : 'bg-white border-rule'
           }`}
         >
-          Inbox ({inboxOrders.length})
+          {t(lang, 'order.tab_inbox')} ({inboxOrders.length})
         </button>
         <button
           type="button"
@@ -255,7 +256,7 @@ export default function OrderPage() {
             tab === 'delivery' ? 'bg-ink text-paper border-ink' : 'bg-white border-rule'
           }`}
         >
-          Delivery ({boardOrders.length})
+          {t(lang, 'order.tab_delivery')} ({boardOrders.length})
         </button>
         <button
           type="button"
@@ -265,7 +266,7 @@ export default function OrderPage() {
             tab === 'nudges' ? 'bg-ink text-paper border-ink' : 'bg-white border-rule'
           }`}
         >
-          Yaad dilao ({nudges.reorderNudges.length})
+          {t(lang, 'order.tab_nudges')} ({nudges.reorderNudges.length})
         </button>
       </div>
 
@@ -273,7 +274,7 @@ export default function OrderPage() {
       {tab === 'inbox' && (
         <section className="space-y-3" data-testid="order-inbox-list">
           {inboxOrders.length === 0 ? (
-            <p className="py-4 text-ink/75">No pending orders in inbox.</p>
+            <p className="py-4 text-ink/75">{t(lang, 'order.inbox_empty')}</p>
           ) : (
             inboxOrders.map((order) => {
               const custLang = order.customerId
@@ -291,9 +292,7 @@ export default function OrderPage() {
                       <div className="text-xs text-ink/75 flex items-center gap-2">
                         <span>{formatLocalTime(order.createdAt, lang)}</span>
                         <span className="px-2 py-0.5 rounded-bahi bg-slate-100 border border-rule font-bold">
-                          {order.source === 'sample'
-                            ? 'Sample voice note'
-                            : order.source}
+                          {t(lang, `order.source.${order.source}`)}
                         </span>
                         <span className="font-bold text-bahi-red">{order.status}</span>
                       </div>
@@ -338,12 +337,12 @@ export default function OrderPage() {
                               }
                               className="px-2 py-1 rounded-bahi bg-amber-50 border border-warn text-warn text-xs font-bold"
                             >
-                              Set rate?
+                              {t(lang, 'order.set_rate')}
                             </button>
                           ) : line.status === 'out_of_stock' ? (
-                            <span className="text-xs text-bad font-bold">Out of stock</span>
+                            <span className="text-xs text-bad font-bold">{t(lang, 'order.out_of_stock')}</span>
                           ) : line.status === 'unknown_item' ? (
-                            <span className="text-xs text-warn font-bold">Unknown item</span>
+                            <span className="text-xs text-warn font-bold">{t(lang, 'order.unknown_item')}</span>
                           ) : null}
                           <span className="font-bold tnum">
                             {line.pricePaise
@@ -379,7 +378,7 @@ export default function OrderPage() {
                           onClick={() => handleConfirmOrder(order)}
                           className="min-h-[48px] rounded-bahi bg-ok text-paper font-bold text-sm"
                         >
-                          Confirm &amp; Bill
+                          {t(lang, 'order.confirm_bill')}
                         </button>
                       </>
                     ) : (
@@ -398,7 +397,7 @@ export default function OrderPage() {
                           }
                           className="min-h-[48px] rounded-bahi border border-ink font-bold text-sm"
                         >
-                          View Bill
+                          {t(lang, 'order.view_bill')}
                         </button>
                         <button
                           type="button"
@@ -413,7 +412,7 @@ export default function OrderPage() {
                           }
                           className="min-h-[48px] rounded-bahi bg-ink text-paper font-bold text-sm"
                         >
-                          Mark Packed
+                          {t(lang, 'order.mark_packed')}
                         </button>
                       </>
                     )}
@@ -428,13 +427,13 @@ export default function OrderPage() {
       {/* TAB 2: DELIVERY BOARD */}
       {tab === 'delivery' && (
         <section className="space-y-4" data-testid="delivery-board">
-          {STATUS_COLUMNS.map((col) => {
-            const colOrders = boardOrders.filter((o) => o.status === col.status);
+          {STATUS_COLUMNS.map((status) => {
+            const colOrders = boardOrders.filter((o) => o.status === status);
             if (colOrders.length === 0) return null;
             return (
-              <div key={col.status} className="space-y-2">
+              <div key={status} className="space-y-2">
                 <h3 className="text-lg font-bold text-bahi-red">
-                  {col.label} ({colOrders.length})
+                  {t(lang, `order.status.${status}`)} ({colOrders.length})
                 </h3>
                 {colOrders.map((order) => (
                   <div
@@ -451,7 +450,7 @@ export default function OrderPage() {
 
                     {/* Assign helper */}
                     <div className="flex items-center gap-2 text-sm">
-                      <span>Helper:</span>
+                      <span>{t(lang, 'order.helper')}:</span>
                       <select
                         value={order.assignedHelperId ?? ''}
                         onChange={(e) =>
@@ -459,7 +458,7 @@ export default function OrderPage() {
                         }
                         className="min-h-[40px] px-2 rounded-bahi border border-rule bg-paper"
                       >
-                        <option value="">Unassigned</option>
+                        <option value="">{t(lang, 'order.unassigned')}</option>
                         {helpers.map((h) => (
                           <option key={h.id} value={h.id}>
                             {h.name}
@@ -477,7 +476,7 @@ export default function OrderPage() {
                           }
                           className="min-h-[48px] px-3 rounded-bahi bg-ink text-paper font-bold text-sm"
                         >
-                          Pack ho gaya
+                          {t(lang, 'order.action_packed')}
                         </button>
                       )}
                       {order.status === 'PACKED' && (
@@ -493,7 +492,7 @@ export default function OrderPage() {
                           }
                           className="min-h-[48px] px-3 rounded-bahi bg-ink text-paper font-bold text-sm"
                         >
-                          Nikal gaya
+                          {t(lang, 'order.action_out')}
                         </button>
                       )}
                       {order.status === 'OUT_FOR_DELIVERY' && (
@@ -511,7 +510,7 @@ export default function OrderPage() {
                           }}
                           className="min-h-[48px] px-3 rounded-bahi bg-ok text-paper font-bold text-sm"
                         >
-                          Pahunch gaya
+                          {t(lang, 'order.action_delivered')}
                         </button>
                       )}
                       {order.status === 'DELIVERED' && order.paymentMode === 'pending' && (
@@ -521,12 +520,12 @@ export default function OrderPage() {
                           onClick={() => setSettleModalOrder(order)}
                           className="min-h-[48px] px-3 rounded-bahi bg-bahi-red text-paper font-bold text-sm"
                         >
-                          Paisa mila ya udhaar?
+                          {t(lang, 'order.settle_question')}
                         </button>
                       )}
                       {order.paymentMode !== 'pending' && (
                         <span className="text-sm font-bold text-ok">
-                          Settled: {order.paymentMode}
+                          {t(lang, 'order.settled', { mode: t(lang, `common.${order.paymentMode}`) })}
                         </span>
                       )}
                     </div>
@@ -542,9 +541,9 @@ export default function OrderPage() {
       {tab === 'nudges' && (
         <section className="space-y-4">
           <div className="space-y-2">
-            <h3 className="text-[22px] font-bold">Reorder nudges</h3>
+            <h3 className="text-[22px] font-bold">{t(lang, 'order.reorder_nudges')}</h3>
             {nudges.reorderNudges.length === 0 ? (
-              <p className="text-ink/75 text-sm">No reorder nudges due today.</p>
+              <p className="text-ink/75 text-sm">{t(lang, 'order.no_nudges')}</p>
             ) : (
               nudges.reorderNudges.map((n, idx) => (
                 <div
@@ -556,7 +555,7 @@ export default function OrderPage() {
                       {n.customer.name} · {n.item.name}
                     </span>
                     <span className="text-sm text-ink/75">
-                      {n.daysSinceLast}d ago (avg {n.typicalGapDays}d)
+                      {t(lang, 'order.nudge_gap', { days: n.daysSinceLast, avg: n.typicalGapDays })}
                     </span>
                   </div>
                   <p className="text-sm bg-paper p-2 rounded-bahi border border-rule">
@@ -578,15 +577,30 @@ export default function OrderPage() {
           </div>
 
           <div className="space-y-2">
-            <h3 className="text-[22px] font-bold">Festival messages</h3>
+            <h3 className="text-[22px] font-bold">{t(lang, 'order.festival_messages')}</h3>
+            {nudges.festivalNudges.length === 0 && (
+              <p className="text-ink/75 text-sm">{t(lang, 'festival.none_upcoming')}</p>
+            )}
             {nudges.festivalNudges.map((f) => (
               <div
-                key={f.name}
+                key={f.id}
                 className="p-3 rounded-bahi border border-rule bg-white space-y-1.5"
               >
-                <div className="font-bold">{f.name}</div>
+                <div className="font-bold">
+                  {f.name} · {t(lang, 'festival.in_days', { days: f.daysLeft })}
+                </div>
                 <p className="text-sm">{f.text}</p>
-                <p className="text-xs text-warn">{f.todoNote}</p>
+                {!f.confirmed && (
+                  <p className="text-xs text-warn">{t(lang, 'order.festival_check_date')}</p>
+                )}
+                <a
+                  href={`https://wa.me/?text=${encodeURIComponent(f.text)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[44px] items-center px-3 rounded-bahi bg-ok text-paper font-bold text-sm"
+                >
+                  {t(lang, 'common.whatsapp_preview')}
+                </a>
               </div>
             ))}
           </div>
@@ -640,7 +654,7 @@ export default function OrderPage() {
             className="w-full max-w-md bg-paper border-t-4 border-bahi-red rounded-t-bahi p-4 space-y-3 pb-6"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold">Add voice note</h3>
+              <h3 className="text-lg font-bold">{t(lang, 'order.add_voice_note')}</h3>
               <button
                 type="button"
                 onClick={() => setAddNoteOpen(false)}
@@ -650,7 +664,7 @@ export default function OrderPage() {
               </button>
             </div>
             <label className="block">
-              <span className="text-sm font-bold">Upload audio (optional, max 60s)</span>
+              <span className="text-sm font-bold">{t(lang, 'order.upload_audio')}</span>
               <input
                 type="file"
                 accept="audio/*"
@@ -660,13 +674,13 @@ export default function OrderPage() {
                 }}
                 className="block w-full text-sm mt-1"
               />
-              {uploadingAudio && <span className="text-xs text-warn">Transcribing...</span>}
+              {uploadingAudio && <span className="text-xs text-warn">{t(lang, 'order.transcribing')}</span>}
             </label>
             <input
               type="text"
               value={noteCustomer}
               onChange={(e) => setNoteCustomer(e.target.value)}
-              placeholder="Customer name (e.g. Gupta ji)"
+              placeholder={t(lang, 'order.customer_name_placeholder')}
               className="w-full min-h-[48px] px-3 rounded-bahi border border-rule bg-white"
             />
             <textarea
@@ -680,7 +694,7 @@ export default function OrderPage() {
               type="submit"
               className="w-full min-h-[56px] rounded-bahi bg-ink text-paper font-bold"
             >
-              Parse into Order
+              {t(lang, 'order.parse_note')}
             </button>
           </form>
         </div>
@@ -709,7 +723,7 @@ export default function OrderPage() {
             }}
             className="w-full max-w-md bg-paper border-t-4 border-marigold rounded-t-bahi p-4 space-y-3 pb-6"
           >
-            <h3 className="text-lg font-bold">{priceEdit.rawName} ka rate kya hai?</h3>
+            <h3 className="text-lg font-bold">{t(lang, 'order.rate_question', { item: priceEdit.rawName })}</h3>
             <input
               type="number"
               value={priceEdit.priceRupees}
@@ -747,7 +761,7 @@ export default function OrderPage() {
           className="fixed inset-0 z-50 bg-ink/50 flex items-end justify-center"
         >
           <div className="w-full max-w-md bg-paper border-t-4 border-bahi-red rounded-t-bahi p-4 space-y-3 pb-6">
-            <h3 className="text-[22px] font-bold">Paisa mila ya udhaar?</h3>
+            <h3 className="text-[22px] font-bold">{t(lang, 'order.settle_question')}</h3>
             <div className="text-2xl font-bold tnum">
               {settleModalOrder.customerNameRaw} ·{' '}
               {formatPaise(settleModalOrder.totalPaise, { lang, nativeDigits })}

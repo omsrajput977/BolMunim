@@ -51,7 +51,7 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
           className="mx-4 mt-2 p-3 rounded-bahi border-2 border-marigold bg-amber-50/70 space-y-2"
         >
           <div className="font-bold text-sm text-warn">
-            Pending confirmation ({pendingVoices.length})
+            {t(lang, 'pending_tray.title', { count: pendingVoices.length })}
           </div>
           {pendingVoices.map((pv) => (
             <div
@@ -68,7 +68,7 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
                   }}
                   className="min-h-[38px] px-2.5 rounded-bahi bg-ok text-paper font-bold text-xs"
                 >
-                  Confirm
+                  {t(lang, 'pending_tray.confirm')}
                 </button>
                 <button
                   type="button"
@@ -244,7 +244,7 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
                   onClick={() => setDebugOpen(true)}
                   className="text-sm text-bahi-red underline py-1 font-bold"
                 >
-                  Maine yeh bola
+                  {t(lang, 'debug.open_button')}
                 </button>
               </div>
             </div>
@@ -360,7 +360,7 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
               onClick={() => setDebugOpen(true)}
               className="min-h-[40px] px-3 rounded-bahi bg-ink text-paper text-sm font-bold"
             >
-              Maine yeh bola
+              {t(lang, 'debug.open_button')}
             </button>
             <button
               type="button"
@@ -403,7 +403,7 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
           >
             <div className="flex items-center justify-between">
               <label htmlFor="maine-yeh-bola" className="text-lg font-bold">
-                Maine yeh bola
+                {t(lang, 'debug.open_button')}
               </label>
               <button
                 type="button"

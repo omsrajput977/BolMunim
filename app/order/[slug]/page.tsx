@@ -11,7 +11,7 @@ import { resolveAndPriceOrderLines } from '@/domain/order';
 import { createInboxStore } from '@/db/inboxStore';
 import { WebSpeechSttProvider } from '@/voice/webSpeechStt';
 import { formatPaise } from '@/i18n/format';
-import { SUPPORTED_LANGS } from '@/i18n';
+import { SUPPORTED_LANGS, t } from '@/i18n';
 import { MicIcon } from '@/ui/Icons';
 
 export default function PublicOrderPage() {
@@ -126,10 +126,10 @@ export default function PublicOrderPage() {
         </header>
         <div className="p-6 space-y-4 text-center">
           <div className="text-[28px] font-bold text-ok" data-testid="public-order-thankyou">
-            Dhanyawad! Order bhej diya gaya.
+            {t(lang, 'public.thanks')}
           </div>
           <p className="text-base text-ink/80">
-            Shopkeeper will pack and confirm your items shortly.
+            {t(lang, 'public.thanks_sub')}
           </p>
           <button
             type="button"
@@ -141,7 +141,7 @@ export default function PublicOrderPage() {
             }}
             className="w-full min-h-[56px] rounded-bahi bg-ink text-paper font-bold text-lg"
           >
-            Naya order bhejein
+            {t(lang, 'public.new_order')}
           </button>
         </div>
       </main>
@@ -152,7 +152,7 @@ export default function PublicOrderPage() {
     <main className="min-h-screen bg-paper text-ink max-w-md mx-auto flex flex-col">
       <header className="bg-bahi-red text-paper px-4 py-4">
         <h1 className="text-[28px] font-bold">{shopName}</h1>
-        <p className="text-sm opacity-90">Bolke order karein</p>
+        <p className="text-sm opacity-90">{t(lang, 'qr.headline')}</p>
       </header>
 
       <form onSubmit={handleSubmitOrder} className="p-4 space-y-4 flex-1">
@@ -181,7 +181,7 @@ export default function PublicOrderPage() {
             data-testid="public-customer-name"
             value={customerName}
             onChange={(e) => setCustomerName(e.target.value)}
-            placeholder="Aapka naam (Your name)"
+            placeholder={t(lang, 'public.your_name')}
             className="w-full min-h-[52px] px-3 rounded-bahi border border-rule bg-white text-base"
           />
           <input
@@ -189,7 +189,7 @@ export default function PublicOrderPage() {
             data-testid="public-customer-phone"
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
-            placeholder="Phone number (optional)"
+            placeholder={t(lang, 'public.phone_optional')}
             className="w-full min-h-[52px] px-3 rounded-bahi border border-rule bg-white text-base"
           />
           {/* Honeypot field hidden from real users */}
@@ -215,7 +215,7 @@ export default function PublicOrderPage() {
           >
             <MicIcon className="w-8 h-8" />
             <span className="text-xs font-bold mt-0.5">
-              {listening ? 'Sun raha...' : 'Boliye'}
+              {listening ? t(lang, 'public.listening') : t(lang, 'public.speak')}
             </span>
           </button>
         </div>
@@ -223,7 +223,7 @@ export default function PublicOrderPage() {
         {/* Voice-simulated text / transcript box */}
         <div>
           <label className="block text-sm font-bold mb-1">
-            Order bolkar ya likhkar batayein
+            {t(lang, 'public.say_or_type')}
           </label>
           <div className="flex gap-2">
             <input
@@ -260,13 +260,13 @@ export default function PublicOrderPage() {
                   onClick={() => handleRemoveLine(idx)}
                   className="min-h-[44px] px-3 rounded-bahi border border-bad text-bad text-sm font-bold"
                 >
-                  Remove
+                  {t(lang, 'public.remove')}
                 </button>
               </div>
             ))}
             {totalPaise > 0 && (
               <div className="p-3 flex items-center justify-between font-bold text-lg bg-paper">
-                <span>Estimated Total</span>
+                <span>{t(lang, 'public.estimated_total')}</span>
                 <span className="tnum">{formatPaise(totalPaise)}</span>
               </div>
             )}
@@ -279,7 +279,7 @@ export default function PublicOrderPage() {
           disabled={submitting || (lines.length === 0 && !transcript.trim())}
           className="w-full min-h-[64px] rounded-bahi bg-ok text-paper text-xl font-bold disabled:opacity-50"
         >
-          Order bhejo
+          {t(lang, 'public.send_order')}
         </button>
       </form>
     </main>

@@ -248,11 +248,11 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen bg-paper text-ink max-w-md mx-auto flex flex-col pb-36">
       <header className="bg-bahi-red text-paper px-4 py-3 sticky top-0 z-20 no-print">
         <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <button
               type="button"
               data-testid="shop-name-header"
-              title="Long-press for debug transcript input"
+              title={t(lang, 'debug.open_button')}
               onPointerDown={() => {
                 shopPressTimer.current = setTimeout(() => {
                   setDebugOpen(true);
@@ -274,10 +274,10 @@ function ShellInner({ children }: { children: React.ReactNode }) {
                 {shop.name}
               </h1>
             </button>
-            <div className="flex items-center gap-2 text-sm mt-0.5">
+            <div className="flex items-center gap-2 text-xs mt-0.5 min-w-0">
               <span
                 data-testid="sync-status"
-                className="inline-flex items-center gap-1"
+                className="inline-flex items-center gap-1 min-w-0 whitespace-nowrap"
               >
                 <span
                   aria-hidden="true"
@@ -289,7 +289,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
                         : 'bg-emerald-300'
                   }`}
                 />
-                <span>
+                <span className="truncate">
                   {!shop.settings.cloudSyncConsent
                     ? t(lang, 'sync.local_only')
                     : outboxCount > 0
@@ -307,7 +307,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
                 data-testid="profile-switch-btn"
                 onClick={handleToggleProfile}
                 className="min-h-[40px] px-2.5 rounded-bahi bg-white/15 text-paper text-sm font-bold"
-                aria-label="Switch active speaker profile"
+                aria-label={t(lang, 'shell.switch_profile')}
               >
                 {activeProfile.name}
               </button>
@@ -386,7 +386,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
 
       {/* Persistent 5-tab bottom bar */}
       <nav
-        aria-label="Primary modules"
+        aria-label={t(lang, 'shell.modules')}
         className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-paper border-t-2 border-rule z-20 no-print"
       >
         <ul className="grid grid-cols-5">

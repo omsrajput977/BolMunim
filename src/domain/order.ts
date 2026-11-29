@@ -15,7 +15,7 @@ import type {
 import { getStockOnHand, toBaseUnitQty } from './ledger';
 import { resolveItem } from '@/nlu/resolver';
 import { formatPaise } from '@/i18n/format';
-import festivalsData from '@/data/festivals.json';
+import { festivalNudgeText, getUpcomingFestivals } from './festivals';
 
 export interface RawOrderLineInput {
   name: string;
@@ -605,10 +605,11 @@ export function computeRetentionNudges(
   items: Item[],
   entries: LedgerEntry[],
   shopName: string,
-  nowDate = new Date()
+  nowDate = new Date(),
+  options: { festivalDates?: Record<string, string>; lang?: Lang } = {}
 ): {
   reorderNudges: RetentionNudge[];
-  festivalNudges: { name: string; text: string; todoNote: string }[];
+  festivalNudges: { id: string; name: string; text: string; daysLeft: number; confirmed: boolean }[];
 } {
   const itemsById = new Map(items.map((it) => [it.id, it]));
   const custById = new Map(customers.map((c) => [c.id, c]));
@@ -660,10 +661,13 @@ export function computeRetentionNudges(
     }
   }
 
-  const festivalNudges = festivalsData.festivals.slice(0, 3).map((f) => ({
+  // Only festivals actually coming up (H9), never a fixed list.
+  const festivalNudges = getUpcomingFestivals(nowDate, options.festivalDates).map((f) => ({
+    id: f.id,
     name: f.name,
-    text: f.sampleNudge.hi,
-    todoNote: f.todo,
+    text: festivalNudgeText(f, options.lang ?? 'hi'),
+    daysLeft: f.daysLeft,
+    confirmed: f.confirmed,
   }));
 
   return {

@@ -83,7 +83,7 @@ export default function HelpPage() {
       ))}
 
       <section className="p-3.5 rounded-bahi border border-rule bg-white space-y-2 text-sm text-ink/85">
-        <h3 className="font-bold text-base">Honest Prototype Limits</h3>
+        <h3 className="font-bold text-base">{t(lang, 'help.limits_title')}</h3>
         <p>{t(lang, 'honest_limits.whatsapp')}</p>
         <p>{t(lang, 'honest_limits.upi')}</p>
         <p>{t(lang, 'honest_limits.tax_disclaimer')}</p>

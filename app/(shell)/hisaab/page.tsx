@@ -10,7 +10,6 @@ import {
   commitDayClose,
   computeDayClosePreview,
   computeHisaabReport,
-  getDueLicenseAlerts,
   getItemsNeedingCost,
   getPricingGuidance,
   type HisaabPeriod,
@@ -18,10 +17,11 @@ import {
 import { buildGstSummaryReport, formatGstSummaryText } from '@/reports/gstSummary';
 import { buildB2BInvoice, formatInvoiceText } from '@/reports/invoice';
 import { buildFinancialPassport } from '@/reports/passport';
-import festivalsData from '@/data/festivals.json';
-import { formatLocalTime, formatPaise } from '@/i18n/format';
+import { getUpcomingFestivals, listFestivals } from '@/domain/festivals';
+import { getStockOnHand } from '@/domain/ledger';
+import { formatLocalDate, formatLocalTime, formatPaise } from '@/i18n/format';
 import { t } from '@/i18n';
-import type { Lang } from '@/db/types';
+import type { Lang, LicenseReminder } from '@/db/types';
 
 export default function HisaabPage() {
   const db = getDb();
@@ -47,6 +47,9 @@ export default function HisaabPage() {
   const [reportModal, setReportModal] = useState<'gst' | 'passport' | 'invoice' | null>(null);
   const [invoiceCustomerId, setInvoiceCustomerId] = useState('');
   const [invoiceGstin, setInvoiceGstin] = useState('');
+  const [licenceType, setLicenceType] = useState<LicenseReminder['type']>('FSSAI');
+  const [licenceDate, setLicenceDate] = useState('');
+  const movements = useLiveQuery(() => db.stockMovements.toArray(), [], []);
 
   const shop = shops?.[0];
   const lang: Lang = shop?.language ?? 'hi';
@@ -61,7 +64,7 @@ export default function HisaabPage() {
       <div className="p-4 space-y-3" data-testid="hisaab-helper-blocked">
         <h2 className="text-[28px] font-bold">{t(lang, 'tabs.hisaab')}</h2>
         <div className="p-4 rounded-bahi border-2 border-warn bg-amber-50 text-warn font-bold">
-          Owner only: profit reports, exports, and financial passport are restricted for helper profile ({activeProfile.name}). Switch profile to Owner in the header.
+          {t(lang, 'hisaab.owner_only', { name: activeProfile.name })}
         </div>
       </div>
     );
@@ -78,7 +81,7 @@ export default function HisaabPage() {
   const dayClosePreview = computeDayClosePreview(shop, entries, now);
   const itemsNeedingCost = getItemsNeedingCost(items, entries);
   const pricingGuidance = getPricingGuidance(items, shop.settings.targetMarginPct);
-  const dueLicenses = getDueLicenseAlerts(licenses, now);
+  const upcomingFestivals = getUpcomingFestivals(now, shop?.settings.festivalDates);
 
   const maxPeak = Math.max(1, ...report.peakHours);
   const maxTrend = Math.max(1, ...report.weeklyTrend.map((d) => d.revenuePaise));
@@ -190,13 +193,13 @@ export default function HisaabPage() {
       {/* Summary Cards */}
       <section className="grid grid-cols-2 gap-2.5">
         <div className="p-3 rounded-bahi border border-rule bg-white">
-          <div className="text-xs text-ink/75">Revenue (Sale + Credit)</div>
+          <div className="text-xs text-ink/75">{t(lang, 'hisaab.revenue')}</div>
           <div className="text-2xl font-bold tnum mt-0.5">
             {formatPaise(report.revenuePaise, { lang, nativeDigits })}
           </div>
         </div>
         <div className="p-3 rounded-bahi border border-rule bg-white">
-          <div className="text-xs text-ink/75">Net profit</div>
+          <div className="text-xs text-ink/75">{t(lang, 'hisaab.net_profit')}</div>
           <div
             className={`text-2xl font-bold tnum mt-0.5 ${
               report.netProfitPaise >= 0 ? 'text-ok' : 'text-bad'
@@ -206,18 +209,18 @@ export default function HisaabPage() {
           </div>
           {report.grossProfit.unknownCostSalesPct > 0 && (
             <div className="text-xs text-warn">
-              {report.grossProfit.unknownCostSalesPct}% sales missing cost
+              {t(lang, 'hisaab.missing_cost_pct', { pct: report.grossProfit.unknownCostSalesPct })}
             </div>
           )}
         </div>
         <div className="p-3 rounded-bahi border border-rule bg-white">
-          <div className="text-xs text-ink/75">Gross profit (known cost)</div>
+          <div className="text-xs text-ink/75">{t(lang, 'hisaab.gross_profit')}</div>
           <div className="text-xl font-bold tnum text-ok mt-0.5">
             {formatPaise(report.grossProfit.knownProfitPaise, { lang, nativeDigits })}
           </div>
         </div>
         <div className="p-3 rounded-bahi border border-rule bg-white">
-          <div className="text-xs text-ink/75">Shop expenses</div>
+          <div className="text-xs text-ink/75">{t(lang, 'hisaab.expenses')}</div>
           <div className="text-xl font-bold tnum text-bad mt-0.5">
             {formatPaise(report.expensesPaise, { lang, nativeDigits })}
           </div>
@@ -227,13 +230,13 @@ export default function HisaabPage() {
       {/* H2: Progressive Cost Capture */}
       {itemsNeedingCost.length > 0 && (
         <section className="p-3.5 rounded-bahi border border-warn bg-amber-50/50 space-y-2.5">
-          <h3 className="text-lg font-bold text-warn">Kharid rate batayein (Cost missing)</h3>
+          <h3 className="text-lg font-bold text-warn">{t(lang, 'hisaab.cost_missing_title')}</h3>
           {itemsNeedingCost.slice(0, 3).map((item) => (
             <div key={item.id} className="flex items-center gap-2">
               <span className="font-bold text-sm flex-1">{item.name}</span>
               <input
                 type="number"
-                placeholder="₹ cost"
+                placeholder={t(lang, 'hisaab.cost_placeholder')}
                 value={costInputs[item.id] ?? ''}
                 onChange={(e) =>
                   setCostInputs((prev) => ({ ...prev, [item.id]: e.target.value }))
@@ -258,16 +261,16 @@ export default function HisaabPage() {
         data-testid="day-close-section"
         className="p-4 rounded-bahi border-2 border-bahi-red bg-white space-y-3"
       >
-        <h3 className="text-[22px] font-bold text-bahi-red">Din ka hisaab (Day Close)</h3>
+        <h3 className="text-[22px] font-bold text-bahi-red">{t(lang, 'hisaab.day_close_title')}</h3>
         <div className="grid grid-cols-2 gap-2 text-sm">
           <div className="p-2.5 rounded-bahi bg-paper border border-rule">
-            <div className="text-xs text-ink/75">Expected Cash</div>
+            <div className="text-xs text-ink/75">{t(lang, 'hisaab.expected_cash')}</div>
             <div className="text-lg font-bold tnum" data-testid="expected-cash-value">
               {formatPaise(dayClosePreview.expectedCashPaise, { lang, nativeDigits })}
             </div>
           </div>
           <div className="p-2.5 rounded-bahi bg-paper border border-rule">
-            <div className="text-xs text-ink/75">Expected UPI</div>
+            <div className="text-xs text-ink/75">{t(lang, 'hisaab.expected_upi')}</div>
             <div className="text-lg font-bold tnum" data-testid="expected-upi-value">
               {formatPaise(dayClosePreview.expectedUpiPaise, { lang, nativeDigits })}
             </div>
@@ -277,7 +280,7 @@ export default function HisaabPage() {
         <form onSubmit={handleDayCloseSubmit} className="space-y-2.5">
           <div className="grid grid-cols-2 gap-2">
             <label className="block">
-              <span className="text-xs font-bold">Counted Cash (₹)</span>
+              <span className="text-xs font-bold">{t(lang, 'hisaab.counted_cash')}</span>
               <input
                 type="number"
                 data-testid="dayclose-cash-input"
@@ -288,7 +291,7 @@ export default function HisaabPage() {
               />
             </label>
             <label className="block">
-              <span className="text-xs font-bold">UPI Received (₹)</span>
+              <span className="text-xs font-bold">{t(lang, 'hisaab.upi_received')}</span>
               <input
                 type="number"
                 data-testid="dayclose-upi-input"
@@ -303,7 +306,7 @@ export default function HisaabPage() {
             type="text"
             value={dayCloseNote}
             onChange={(e) => setDayCloseNote(e.target.value)}
-            placeholder="Note (optional)"
+            placeholder={t(lang, 'hisaab.note_optional')}
             className="w-full min-h-[44px] px-3 rounded-bahi border border-rule text-sm"
           />
           <button
@@ -311,7 +314,7 @@ export default function HisaabPage() {
             data-testid="dayclose-submit-btn"
             className="w-full min-h-[56px] rounded-bahi bg-bahi-red text-paper font-bold text-lg"
           >
-            Din ka hisaab band karo
+            {t(lang, 'hisaab.close_day')}
           </button>
         </form>
 
@@ -333,7 +336,7 @@ export default function HisaabPage() {
                   diff: Math.round(Math.abs(diffCash) / 100),
                 });
               }
-              return `Cash surplus: ${formatPaise(diffCash)}`;
+              return t(lang, 'hisaab.cash_surplus', { amount: formatPaise(diffCash, { lang, nativeDigits }) });
             })()}
           </div>
         )}
@@ -342,7 +345,7 @@ export default function HisaabPage() {
         {dayClosePreview.unverifiedUpiEntries.length > 0 && (
           <div className="pt-2 border-t border-rule space-y-2">
             <div className="text-sm font-bold text-warn">
-              Check karo — Unverified UPI ({dayClosePreview.unverifiedUpiEntries.length})
+              {t(lang, 'hisaab.check_upi', { count: dayClosePreview.unverifiedUpiEntries.length })}
             </div>
             <p className="text-xs text-ink/75">{t(lang, 'honest_limits.upi')}</p>
             {dayClosePreview.unverifiedUpiEntries.slice(0, 5).map((u) => (
@@ -358,7 +361,7 @@ export default function HisaabPage() {
                   onClick={() => markUpiVerified(db, u.id, true)}
                   className="min-h-[38px] px-3 rounded-bahi bg-ok text-paper text-xs font-bold"
                 >
-                  Paisa aa gaya ✓
+                  {t(lang, 'confirm.yes_received')} ✓
                 </button>
               </div>
             ))}
@@ -368,11 +371,11 @@ export default function HisaabPage() {
 
       {/* H5: Hand-drawn SVG Insight Charts */}
       <section className="p-4 rounded-bahi border border-rule bg-white space-y-4">
-        <h3 className="text-[22px] font-bold">Insights</h3>
+        <h3 className="text-[22px] font-bold">{t(lang, 'hisaab.insights')}</h3>
 
         {/* 24-bar Peak Hours SVG */}
         <div>
-          <div className="text-sm font-bold mb-1">Peak hours (24h)</div>
+          <div className="text-sm font-bold mb-1">{t(lang, 'hisaab.peak_hours')}</div>
           <svg viewBox="0 0 240 60" className="w-full h-20" role="img" aria-label="Peak hours bar chart">
             {report.peakHours.map((val, hr) => {
               const h = Math.max(2, Math.round((val / maxPeak) * 48));
@@ -400,7 +403,7 @@ export default function HisaabPage() {
 
         {/* 7-day Weekly Trend SVG Line */}
         <div>
-          <div className="text-sm font-bold mb-1">7-day sales trend</div>
+          <div className="text-sm font-bold mb-1">{t(lang, 'hisaab.week_trend')}</div>
           <svg viewBox="0 0 210 60" className="w-full h-20" role="img" aria-label="Weekly sales trend chart">
             <polyline
               fill="none"
@@ -424,7 +427,7 @@ export default function HisaabPage() {
 
         {/* Best sellers */}
         <div>
-          <div className="text-sm font-bold mb-1">Best sellers ({period})</div>
+          <div className="text-sm font-bold mb-1">{t(lang, 'hisaab.best_sellers')}</div>
           <div className="space-y-1 text-sm">
             {report.topItemsByQty.map((it) => (
               <div key={it.itemId} className="flex justify-between">
@@ -439,12 +442,12 @@ export default function HisaabPage() {
 
         {/* Expense breakdown */}
         <div>
-          <div className="text-sm font-bold mb-1">Expense breakdown</div>
+          <div className="text-sm font-bold mb-1">{t(lang, 'hisaab.expense_breakdown')}</div>
           <div className="space-y-1.5 text-xs">
             {Object.entries(report.expenseByCategory).map(([cat, amt]) => (
               <div key={cat} className="space-y-0.5">
                 <div className="flex justify-between">
-                  <span className="capitalize">{cat}</span>
+                  <span>{t(lang, `labels.category.${cat}`)}</span>
                   <span className="tnum font-bold">{formatPaise(amt, { lang, nativeDigits })}</span>
                 </div>
                 <div className="h-2 bg-paper rounded-full overflow-hidden border border-rule">
@@ -462,57 +465,144 @@ export default function HisaabPage() {
       {/* H6: Pricing guidance */}
       {pricingGuidance.length > 0 && (
         <section className="p-4 rounded-bahi border border-rule bg-white space-y-2">
-          <h3 className="text-[22px] font-bold">Pricing guidance (margin ke hisaab se)</h3>
+          <h3 className="text-[22px] font-bold">{t(lang, 'hisaab.pricing_title')}</h3>
           {pricingGuidance.map((row) => (
             <div key={row.item.id} className="p-2.5 rounded-bahi bg-paper border border-rule text-sm flex justify-between">
               <div>
                 <div className="font-bold">{row.item.name}</div>
-                <div className="text-xs text-warn">Margin: {row.marginPct}%</div>
+                <div className="text-xs text-warn">{t(lang, 'hisaab.margin', { pct: row.marginPct })}</div>
               </div>
               <div className="text-right">
                 <div className="font-bold tnum">
-                  Suggest: {formatPaise(row.suggestedSellingPaise)}
+                  {t(lang, 'hisaab.suggest', { amount: formatPaise(row.suggestedSellingPaise, { lang, nativeDigits }) })}
                 </div>
-                <div className="text-xs text-ink/70">margin ke hisaab se</div>
+                <div className="text-xs text-ink/70">{t(lang, 'hisaab.by_margin')}</div>
               </div>
             </div>
           ))}
         </section>
       )}
 
-      {/* H10 & H9: Licences & Seasonal Hints */}
-      <section className="p-4 rounded-bahi border border-rule bg-white space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-[22px] font-bold">Licences</h3>
+      {/* H10: Licences (all of them, soonest first) */}
+      <section className="p-4 rounded-bahi border border-rule bg-white space-y-3" data-testid="licence-section">
+        <h3 className="text-[22px] font-bold">{t(lang, 'hisaab.licences')}</h3>
+        {licenses.length === 0 && <p className="text-sm text-ink/75">{t(lang, 'hisaab.no_licences')}</p>}
+        {licenses
+          .map((reminder) => ({
+            reminder,
+            daysLeft: Math.round(
+              (Date.parse(reminder.dueDate) - Date.parse(now.toISOString().slice(0, 10))) / 86400000
+            ),
+          }))
+          .sort((a, b) => a.daysLeft - b.daysLeft)
+          .map(({ reminder, daysLeft }) => (
+            <div key={reminder.id} className="flex justify-between gap-2 text-sm p-2 rounded-bahi bg-paper border border-rule">
+              <span className="font-bold">{t(lang, 'hisaab.renewal', { type: t(lang, `hisaab.licence_type.${reminder.type}`) })}</span>
+              <span className={daysLeft <= 7 ? 'text-bad font-bold' : daysLeft <= 30 ? 'text-warn font-bold' : 'text-ink/75'}>
+                {daysLeft < 0
+                  ? t(lang, 'hisaab.overdue_since', { date: formatLocalDate(reminder.dueDate, lang) })
+                  : t(lang, 'hisaab.due_in', { days: daysLeft, date: formatLocalDate(reminder.dueDate, lang) })}
+              </span>
+            </div>
+          ))}
+        <form
+          data-testid="add-licence-form"
+          className="grid grid-cols-2 gap-2 items-end pt-2 border-t border-rule"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(licenceDate)) return;
+            await addLicenseReminder(db, licenceType, licenceDate);
+            setLicenceDate('');
+          }}
+        >
+          <label className="block">
+            <span className="block text-xs font-bold mb-1">{t(lang, 'hisaab.licence')}</span>
+            <select
+              value={licenceType}
+              onChange={(e) => setLicenceType(e.target.value as LicenseReminder['type'])}
+              className="w-full min-h-[48px] px-2 rounded-bahi border border-rule bg-white"
+            >
+              {(['FSSAI', 'SHOP_ACT', 'TRADE', 'GST', 'OTHER'] as const).map((type) => (
+                <option key={type} value={type}>
+                  {t(lang, `hisaab.licence_type.${type}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className="block text-xs font-bold mb-1">{t(lang, 'hisaab.renewal_date')}</span>
+            <input
+              type="date"
+              value={licenceDate}
+              min={now.toISOString().slice(0, 10)}
+              onChange={(e) => setLicenceDate(e.target.value)}
+              className="w-full min-h-[48px] px-2 rounded-bahi border border-rule bg-white"
+            />
+          </label>
           <button
-            type="button"
-            onClick={() =>
-              addLicenseReminder(
-                db,
-                'SHOP_ACT',
-                new Date(now.getTime() + 25 * 86400000).toISOString().slice(0, 10)
-              )
-            }
-            className="text-xs underline font-bold text-bahi-red min-h-[40px]"
+            type="submit"
+            disabled={!licenceDate}
+            className="col-span-2 min-h-[48px] px-3 rounded-bahi bg-ink text-paper font-bold disabled:opacity-50"
           >
-            + Add Shop Act
+            {t(lang, 'hisaab.add')}
           </button>
-        </div>
-        {dueLicenses.map(({ reminder, daysLeft }) => (
-          <div key={reminder.id} className="flex justify-between text-sm p-2 rounded-bahi bg-paper border border-rule">
-            <span className="font-bold">{reminder.type} renewal</span>
-            <span className={daysLeft <= 7 ? 'text-bad font-bold' : 'text-warn font-bold'}>
-              {daysLeft}d left ({reminder.dueDate})
-            </span>
+        </form>
+      </section>
+
+      {/* H9: Festivals. Dates move every year, so the owner confirms them; nothing is guessed. */}
+      <section className="p-4 rounded-bahi border border-rule bg-white space-y-3" data-testid="festival-section">
+        <h3 className="text-[22px] font-bold">{t(lang, 'festival.title')}</h3>
+        {upcomingFestivals.length === 0 ? (
+          <p className="text-sm text-ink/75">{t(lang, 'festival.none_upcoming')}</p>
+        ) : (
+          upcomingFestivals.map((f) => (
+            <div key={f.id} className="p-3 rounded-bahi border-2 border-marigold bg-amber-50/50 space-y-1">
+              <div className="font-bold">
+                {t(lang, 'festival.coming', { name: f.name })} · {t(lang, 'festival.in_days', { days: f.daysLeft })}
+              </div>
+              <div className="text-sm">
+                {t(lang, 'festival.stock_up')}:{' '}
+                {f.suggestedItems
+                  .map((name) => {
+                    const item = items.find((i) => i.name === name);
+                    const stock = item ? getStockOnHand(movements, item.id) : null;
+                    return stock === null || !item ? name : `${name} (${stock} ${item.unit})`;
+                  })
+                  .join(', ')}
+              </div>
+              {!f.confirmed && <p className="text-xs text-warn">{t(lang, 'order.festival_check_date')}</p>}
+            </div>
+          ))
+        )}
+        <details className="pt-1">
+          <summary className="cursor-pointer font-bold text-sm min-h-[44px] flex items-center">
+            {t(lang, 'festival.set_dates')}
+          </summary>
+          <p className="text-xs text-ink/75 mb-2">{t(lang, 'festival.dates_help')}</p>
+          <div className="space-y-2">
+            {listFestivals().map((f) => (
+              <label key={f.id} className="flex items-center justify-between gap-2 text-sm">
+                <span>{f.name}</span>
+                <input
+                  type="date"
+                  value={shop?.settings.festivalDates?.[f.id] ?? ''}
+                  onChange={async (e) => {
+                    if (!shop) return;
+                    const festivalDates = { ...(shop.settings.festivalDates ?? {}) };
+                    if (e.target.value) festivalDates[f.id] = e.target.value;
+                    else delete festivalDates[f.id];
+                    await putWithOutbox(db, 'shops', {
+                      ...shop,
+                      settings: { ...shop.settings, festivalDates },
+                      updatedAt: new Date().toISOString(),
+                    });
+                  }}
+                  className="min-h-[44px] px-2 rounded-bahi border border-rule bg-white"
+                />
+              </label>
+            ))}
           </div>
-        ))}
-        <div className="pt-2 border-t border-rule">
-          <div className="text-sm font-bold mb-1">Seasonal hints</div>
-          <p className="text-xs text-warn mb-1">{festivalsData._todo}</p>
-          <p className="text-xs text-ink/80">
-            Upcoming categories: sweets, dry fruits, oil, atta (Diwali / Eid / Holi).
-          </p>
-        </div>
+        </details>
       </section>
 
       {/* Print-optimised Reports Modal (GST Summary, Invoice, Financial Passport) */}
@@ -527,10 +617,10 @@ export default function HisaabPage() {
             <div className="flex items-center justify-between no-print">
               <h3 className="text-[22px] font-bold">
                 {reportModal === 'gst'
-                  ? 'GST Summary'
+                  ? t(lang, 'hisaab.gst_title')
                   : reportModal === 'invoice'
-                    ? 'B2B Invoice'
-                    : 'Financial Passport'}
+                    ? t(lang, 'hisaab.invoice_title')
+                    : t(lang, 'hisaab.passport_title')}
               </h3>
               <button
                 type="button"
@@ -564,7 +654,7 @@ export default function HisaabPage() {
                   type="text"
                   value={invoiceGstin}
                   onChange={(e) => setInvoiceGstin(e.target.value)}
-                  placeholder="Customer GSTIN (optional)"
+                  placeholder={t(lang, 'hisaab.gstin_optional')}
                   className="w-full min-h-[44px] px-2 rounded-bahi border border-rule no-print"
                 />
                 {sampleInvoice && (
@@ -597,7 +687,7 @@ export default function HisaabPage() {
               onClick={() => window.print()}
               className="w-full min-h-[52px] rounded-bahi bg-ink text-paper font-bold no-print"
             >
-              Print / Save PDF
+              {t(lang, 'hisaab.print')}
             </button>
           </div>
         </div>

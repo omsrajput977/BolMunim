@@ -58,10 +58,14 @@ export default function VasooliPage() {
         nowDate: new Date(),
       });
       if (res.drafts.length === 0) {
-        setNotice('No eligible customers (check weekly cap, opt-outs, or promise dates).');
+        setNotice(t(lang, 'vasooli.none_eligible'));
       } else if (res.quietHoursActive) {
         setNotice(
-          `${res.drafts.length} reminders queued as drafts (quiet hours ${shop?.settings.reminderQuietHours.from}–${shop?.settings.reminderQuietHours.to}).`
+          t(lang, 'vasooli.queued_quiet', {
+            count: res.drafts.length,
+            from: shop?.settings.reminderQuietHours.from ?? '21:00',
+            to: shop?.settings.reminderQuietHours.to ?? '08:00',
+          })
         );
       }
     } finally {
@@ -92,32 +96,32 @@ export default function VasooliPage() {
           onClick={() => handleGenerateReminders(overdueAfterDays)}
           className="min-h-[48px] px-3 rounded-bahi bg-ink text-paper text-sm font-bold"
         >
-          {overdueAfterDays}+ din baaki yaad dilao
+          {t(lang, 'vasooli.remind_overdue', { days: overdueAfterDays })}
         </button>
       </div>
 
       {/* V1: Dashboard metric cards */}
       <section className="grid grid-cols-2 gap-2.5" data-testid="vasooli-metrics">
         <div className="p-3 rounded-bahi border border-rule bg-white">
-          <div className="text-xs text-ink/75">Total receivable</div>
+          <div className="text-xs text-ink/75">{t(lang, 'vasooli.total_receivable')}</div>
           <div className="text-2xl font-bold tnum mt-0.5">
             {formatPaise(metrics.totalReceivablePaise, { lang, nativeDigits })}
           </div>
         </div>
         <div className="p-3 rounded-bahi border border-rule bg-white">
-          <div className="text-xs text-ink/75">Overdue ({overdueAfterDays}+ days)</div>
+          <div className="text-xs text-ink/75">{t(lang, 'vasooli.overdue_days', { days: overdueAfterDays })}</div>
           <div className="text-2xl font-bold tnum text-bad mt-0.5">
             {formatPaise(metrics.overduePaise, { lang, nativeDigits })}
           </div>
         </div>
         <div className="p-3 rounded-bahi border border-rule bg-white">
-          <div className="text-xs text-ink/75">Promised this week</div>
+          <div className="text-xs text-ink/75">{t(lang, 'vasooli.promised_week')}</div>
           <div className="text-2xl font-bold tnum text-warn mt-0.5">
             {formatPaise(metrics.promisedThisWeekPaise, { lang, nativeDigits })}
           </div>
         </div>
         <div className="p-3 rounded-bahi border border-rule bg-white">
-          <div className="text-xs text-ink/75">Recovered this month</div>
+          <div className="text-xs text-ink/75">{t(lang, 'vasooli.recovered_month')}</div>
           <div className="text-2xl font-bold tnum text-ok mt-0.5">
             {formatPaise(metrics.recoveredThisMonthPaise, { lang, nativeDigits })}
           </div>
@@ -146,8 +150,10 @@ export default function VasooliPage() {
           </div>
           {quietNow && (
             <div className="p-2.5 rounded-bahi bg-amber-50 border border-warn text-warn text-xs font-bold">
-              Quiet hours active ({shop?.settings.reminderQuietHours.from}–
-              {shop?.settings.reminderQuietHours.to}): saved as drafts.
+              {t(lang, 'vasooli.quiet_now', {
+                from: shop?.settings.reminderQuietHours.from ?? '21:00',
+                to: shop?.settings.reminderQuietHours.to ?? '08:00',
+              })}
             </div>
           )}
           <p className="text-xs text-ink/75">{t(lang, 'honest_limits.whatsapp')}</p>
@@ -217,18 +223,18 @@ export default function VasooliPage() {
       {/* V1: Top 5 overdue customers */}
       <section className="space-y-2.5">
         <div className="flex items-center justify-between">
-          <h3 className="text-[22px] font-bold">Top overdue</h3>
+          <h3 className="text-[22px] font-bold">{t(lang, 'vasooli.top_overdue')}</h3>
           <button
             type="button"
             onClick={() => handleGenerateReminders(0)}
             className="text-sm underline font-bold text-bahi-red min-h-[44px]"
           >
-            Sabko yaad dilao
+            {t(lang, 'vasooli.remind_all')}
           </button>
         </div>
 
         {metrics.topOverdue.length === 0 ? (
-          <p className="text-ink/75 py-2">No overdue customers right now.</p>
+          <p className="text-ink/75 py-2">{t(lang, 'vasooli.no_overdue')}</p>
         ) : (
           <div className="space-y-2">
             {metrics.topOverdue.map((row) => (
@@ -259,7 +265,7 @@ export default function VasooliPage() {
                     onClick={() => handleGenerateReminders(undefined, row.customer.id)}
                     className="min-h-[44px] px-3 rounded-bahi border border-ink text-sm font-bold"
                   >
-                    Yaad dilao
+                    {t(lang, 'vasooli.remind_one')}
                   </button>
                 </div>
                 {row.promiseBroken && row.customer.promiseToPay && (
@@ -279,7 +285,7 @@ export default function VasooliPage() {
       {/* V6: Promised customers */}
       {metrics.promisedCustomers.length > 0 && (
         <section className="space-y-2">
-          <h3 className="text-[22px] font-bold">Promised to pay</h3>
+          <h3 className="text-[22px] font-bold">{t(lang, 'vasooli.promised_title')}</h3>
           <div className="space-y-2">
             {metrics.promisedCustomers.map((row) => (
               <div
@@ -295,7 +301,7 @@ export default function VasooliPage() {
                       row.promiseBroken ? 'text-bad' : 'text-warn'
                     }`}
                   >
-                    {row.customer.promiseToPay?.date} ko dega
+                    {t(lang, 'vasooli.promise_chip', { date: row.customer.promiseToPay?.date ?? '' })}
                   </div>
                 </div>
                 <div className="text-lg font-bold tnum">
@@ -310,7 +316,7 @@ export default function VasooliPage() {
       {/* V5: Opted-out customers */}
       {optedOutCustomers.length > 0 && (
         <section className="space-y-2">
-          <h3 className="text-[22px] font-bold">Reminders stopped</h3>
+          <h3 className="text-[22px] font-bold">{t(lang, 'vasooli.reminders_stopped')}</h3>
           <div className="space-y-2">
             {optedOutCustomers.map((c) => (
               <div
@@ -323,7 +329,7 @@ export default function VasooliPage() {
                   onClick={() => setCustomerReminderOptOut(db, c.id, false)}
                   className="min-h-[44px] px-3 rounded-bahi border border-ink text-sm font-bold"
                 >
-                  Re-enable
+                  {t(lang, 'vasooli.re_enable')}
                 </button>
               </div>
             ))}

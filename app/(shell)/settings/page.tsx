@@ -38,7 +38,9 @@ export default function SettingsPage() {
     supabase: false,
   });
   const [newHelperName, setNewHelperName] = useState('');
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [dangerAction, setDangerAction] = useState<'delete' | 'demo' | null>(null);
+  const [dangerConfirm, setDangerConfirm] = useState('');
+  const activeProfileMeta = useLiveQuery(() => db.appMeta.get('activeProfileId'), [], undefined);
   const [backupCode, setBackupCode] = useState<string | null>(null);
   const [showCode, setShowCode] = useState(false);
   const [restoreInput, setRestoreInput] = useState('');
@@ -59,6 +61,9 @@ export default function SettingsPage() {
   }, [db, shops]);
 
   if (!shop) return null;
+
+  const activeProfile = profiles.find((p) => p.id === activeProfileMeta?.value) ?? profiles[0];
+  const isHelper = activeProfile?.role === 'helper';
 
   const handleToggleCloudSync = async (on: boolean) => {
     setSyncBusy(true);
@@ -215,7 +220,7 @@ export default function SettingsPage() {
       <section className="p-4 rounded-bahi border border-rule bg-white space-y-4">
         <label className="block">
           <span className="font-bold block mb-1">
-            Voice speed ({shop.settings.voiceRate.toFixed(1)}x)
+            {t(lang, 'settings.voice_speed', { rate: shop.settings.voiceRate.toFixed(1) })}
           </span>
           <input
             type="range"
@@ -230,9 +235,9 @@ export default function SettingsPage() {
 
         <label className="flex items-center justify-between gap-3 cursor-pointer">
           <div>
-            <div className="font-bold">Fast mode (&le; ₹500)</div>
+            <div className="font-bold">{t(lang, 'settings.fast_mode')}</div>
             <div className="text-sm text-ink/75">
-              Skip confirm for small exact matches; keep 10s Undo
+              {t(lang, 'settings.fast_mode_help')}
             </div>
           </div>
           <input
@@ -245,8 +250,8 @@ export default function SettingsPage() {
 
         <label className="flex items-center justify-between gap-3 cursor-pointer">
           <div>
-            <div className="font-bold">Native script digits</div>
-            <div className="text-sm text-ink/75">Show numerals in active regional script</div>
+            <div className="font-bold">{t(lang, 'settings.native_digits')}</div>
+            <div className="text-sm text-ink/75">{t(lang, 'settings.native_digits_help')}</div>
           </div>
           <input
             type="checkbox"
@@ -331,7 +336,7 @@ export default function SettingsPage() {
 
         <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-rule">
           <label className="block">
-            <span className="text-xs font-bold">Overdue days</span>
+            <span className="text-xs font-bold">{t(lang, 'settings.overdue_days')}</span>
             <input
               type="number"
               value={shop.settings.overdueAfterDays}
@@ -342,7 +347,7 @@ export default function SettingsPage() {
             />
           </label>
           <label className="block">
-            <span className="text-xs font-bold">High amount (₹)</span>
+            <span className="text-xs font-bold">{t(lang, 'settings.high_amount')}</span>
             <input
               type="number"
               value={Math.round(shop.settings.highAmountThresholdPaise / 100)}
@@ -355,7 +360,7 @@ export default function SettingsPage() {
             />
           </label>
           <label className="block">
-            <span className="text-xs font-bold">Max reminders / week</span>
+            <span className="text-xs font-bold">{t(lang, 'settings.max_reminders')}</span>
             <input
               type="number"
               value={shop.settings.maxRemindersPerWeek}
@@ -366,7 +371,7 @@ export default function SettingsPage() {
             />
           </label>
           <label className="block">
-            <span className="text-xs font-bold">Target margin (%)</span>
+            <span className="text-xs font-bold">{t(lang, 'settings.target_margin')}</span>
             <input
               type="number"
               value={shop.settings.targetMarginPct}
@@ -380,9 +385,9 @@ export default function SettingsPage() {
       </section>
 
       <section className="p-4 rounded-bahi border border-rule bg-white space-y-3">
-        <h3 className="text-[22px] font-bold">Shop details</h3>
+        <h3 className="text-[22px] font-bold">{t(lang, 'settings.shop_details')}</h3>
         <label className="block">
-          <span className="text-sm font-bold">Shop name</span>
+          <span className="text-sm font-bold">{t(lang, 'onboarding.shop_name')}</span>
           <input
             type="text"
             value={shop.name}
@@ -400,7 +405,7 @@ export default function SettingsPage() {
           />
         </label>
         <label className="block">
-          <span className="text-sm font-bold">GSTIN (optional)</span>
+          <span className="text-sm font-bold">{t(lang, 'settings.gstin')}</span>
           <input
             type="text"
             value={shop.gstin ?? ''}
@@ -411,11 +416,11 @@ export default function SettingsPage() {
       </section>
 
       <section className="p-4 rounded-bahi border border-rule bg-white space-y-3">
-        <h3 className="text-[22px] font-bold">Counter profiles ({profiles.length})</h3>
+        <h3 className="text-[22px] font-bold">{t(lang, 'settings.profiles', { count: profiles.length })}</h3>
         <ul className="space-y-1 text-base">
           {profiles.map((p) => (
             <li key={p.id}>
-              {p.name} ({p.role})
+              {p.name} ({t(lang, `common.${p.role}`)})
             </li>
           ))}
         </ul>
@@ -424,85 +429,139 @@ export default function SettingsPage() {
             type="text"
             value={newHelperName}
             onChange={(e) => setNewHelperName(e.target.value)}
-            placeholder="Helper name"
+            placeholder={t(lang, 'settings.helper_name')}
             className="flex-1 min-h-[48px] px-3 rounded-bahi border border-rule"
           />
           <button
             type="submit"
             className="min-h-[48px] px-4 rounded-bahi bg-ink text-paper font-bold"
           >
-            Add
+            {t(lang, 'hisaab.add')}
           </button>
         </form>
       </section>
 
       <section className="p-4 rounded-bahi border border-rule bg-white space-y-2">
-        <h3 className="text-[22px] font-bold">Developer</h3>
+        <h3 className="text-[22px] font-bold">{t(lang, 'settings.typing_box_title')}</h3>
         <button
           type="button"
           data-testid="settings-open-debug"
           onClick={() => setDebugOpen(true)}
           className="w-full min-h-[56px] rounded-bahi bg-ink text-paper font-bold"
         >
-          Open &ldquo;Maine yeh bola&rdquo; debug box
+          {t(lang, 'debug.open_button')}
         </button>
       </section>
 
-      <section className="p-4 rounded-bahi border border-rule bg-white space-y-3">
-        <h3 className="text-[22px] font-bold">My data</h3>
-        <div className="grid grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            onClick={handleExportJson}
-            className="min-h-[56px] rounded-bahi border-2 border-ink font-bold"
-          >
-            Export JSON
-          </button>
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="min-h-[56px] rounded-bahi border-2 border-ink font-bold"
-          >
-            Export CSV
-          </button>
-        </div>
-        <button
-          type="button"
-          onClick={() => seedDatabase(db, new Date())}
-          className="w-full min-h-[56px] rounded-bahi border border-rule font-bold"
-        >
-          Reset &amp; Load Demo Data
-        </button>
-        {!confirmDelete ? (
-          <button
-            type="button"
-            onClick={() => setConfirmDelete(true)}
-            className="w-full min-h-[56px] rounded-bahi border-2 border-bad text-bad font-bold"
-          >
-            Delete all data
-          </button>
+      <section className="p-4 rounded-bahi border border-rule bg-white space-y-3" data-testid="my-data-section">
+        <h3 className="text-[22px] font-bold">{t(lang, 'settings.my_data')}</h3>
+        {isHelper ? (
+          <p className="text-sm text-warn font-bold">{t(lang, 'settings.owner_only_data')}</p>
         ) : (
-          <button
-            type="button"
-            onClick={async () => {
-              await clearAllDatabaseData(db);
-              setConfirmDelete(false);
-            }}
-            className="w-full min-h-[56px] rounded-bahi bg-bad text-paper font-bold"
-          >
-            Confirm Delete All Local Data
-          </button>
+          <>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={handleExportJson}
+                className="min-h-[52px] rounded-bahi border-2 border-ink font-bold"
+              >
+                {t(lang, 'settings.export_json')}
+              </button>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="min-h-[52px] rounded-bahi border-2 border-ink font-bold"
+              >
+                {t(lang, 'settings.export_csv')}
+              </button>
+            </div>
+
+            {/* Wiping or replacing the books needs a deliberate second step:
+                the owner types (or dictates) the shop name, then taps. */}
+            {!dangerAction ? (
+              <div className="grid grid-cols-1 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setDangerAction('demo')}
+                  className="w-full min-h-[52px] rounded-bahi border border-rule font-bold"
+                >
+                  {t(lang, 'settings.load_demo')}
+                </button>
+                <button
+                  type="button"
+                  data-testid="delete-all-btn"
+                  onClick={() => setDangerAction('delete')}
+                  className="w-full min-h-[56px] rounded-bahi border-2 border-bad text-bad font-bold"
+                >
+                  {t(lang, 'settings.delete_all')}
+                </button>
+              </div>
+            ) : (
+              <form
+                className="space-y-2 p-3 rounded-bahi border-2 border-bad bg-red-50/40"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (dangerConfirm.trim().toLowerCase() !== shop.name.trim().toLowerCase()) return;
+                  if (dangerAction === 'delete') await clearAllDatabaseData(db);
+                  else await seedDatabase(db, new Date(), { language: shop.language });
+                  setDangerAction(null);
+                  setDangerConfirm('');
+                }}
+              >
+                <p className="text-sm font-bold text-bad">
+                  {t(lang, dangerAction === 'delete' ? 'settings.delete_warning' : 'settings.demo_warning')}
+                </p>
+                {shop.settings.cloudSyncConsent && dangerAction === 'delete' && (
+                  <p className="text-sm">{t(lang, 'settings.delete_backup_note')}</p>
+                )}
+                <label className="block">
+                  <span className="block text-sm font-bold mb-1">
+                    {t(lang, 'settings.type_shop_name', { name: shop.name })}
+                  </span>
+                  <input
+                    type="text"
+                    data-testid="danger-confirm-input"
+                    value={dangerConfirm}
+                    autoComplete="off"
+                    onChange={(e) => setDangerConfirm(e.target.value)}
+                    className="w-full min-h-[48px] px-3 rounded-bahi border border-bad bg-white"
+                  />
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDangerAction(null);
+                      setDangerConfirm('');
+                    }}
+                    className="min-h-[52px] rounded-bahi border border-rule font-bold bg-white"
+                  >
+                    {t(lang, 'common.cancel')}
+                  </button>
+                  <button
+                    type="submit"
+                    data-testid="danger-confirm-btn"
+                    disabled={dangerConfirm.trim().toLowerCase() !== shop.name.trim().toLowerCase()}
+                    className="min-h-[52px] rounded-bahi bg-bad text-paper font-bold disabled:opacity-40"
+                  >
+                    {t(lang, dangerAction === 'delete' ? 'settings.delete_confirm' : 'settings.demo_confirm')}
+                  </button>
+                </div>
+              </form>
+            )}
+          </>
         )}
       </section>
 
       <section className="space-y-2">
-        <h3 className="text-[22px] font-bold">Voice log ({voiceLogs.length})</h3>
+        <h3 className="text-[22px] font-bold">{t(lang, 'settings.voice_log', { count: voiceLogs.length })}</h3>
         <div className="divide-y divide-rule border-t border-rule">
           {voiceLogs.map((log) => (
             <div key={log.id} className="py-2 text-sm">
               <div className="font-bold">&ldquo;{log.transcript}&rdquo;</div>
               <div className="text-ink/75">
-                {log.outcome} · {log.parsed.intents[0]?.type} · conf {log.confidence}
+                {t(lang, `settings.log_outcome.${log.outcome}`)} ·{' '}
+                {t(lang, 'settings.confidence', { pct: Math.round((log.confidence || 0) * 100) })}
               </div>
             </div>
           ))}

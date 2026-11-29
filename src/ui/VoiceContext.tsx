@@ -492,9 +492,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (!sttRef.current?.isSupported()) {
-        setVoiceErrorDetail(
-          'Web Speech recognition is not supported in this browser (use Chrome on desktop/Android, or type via "Maine yeh bola").'
-        );
+        setVoiceErrorDetail(t(meta.lang, 'mic_errors.unsupported'));
         setDebugOpen(true);
         return;
       }
@@ -514,7 +512,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
           await submitTranscript(result.transcript, 'mic');
         } else {
           const msg = t(meta.lang, 'replies.unclear');
-          setVoiceErrorDetail('No speech detected — speak closer to the mic or tap "Maine yeh bola".');
+          setVoiceErrorDetail(t(meta.lang, 'mic_errors.no_speech'));
           setSnapshot((prev) => {
             const nextErr = prev.consecutiveErrors + 1;
             return {
@@ -530,21 +528,20 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       } catch (err) {
         setIsListening(false);
         const code = err instanceof SttError ? err.code : 'unknown';
-        let detail = `Mic error (${code}).`;
-        if (code === 'not-allowed' || code === 'service-not-allowed') {
-          detail =
-            'Microphone blocked. Allow Microphone for http://localhost:3000 in browser settings and macOS System Settings -> Privacy & Security -> Microphone.';
-        } else if (code === 'insecure-context') {
-          detail =
-            'Open http://localhost:3000 (not an http:// IP address) so the browser allows microphone access.';
-        } else if (code === 'network') {
-          detail =
-            'Browser speech server blocked/unreachable (common in Brave/Arc or restricted networks). Use Chrome or tap "Maine yeh bola".';
-        } else if (code === 'audio-capture') {
-          detail = 'No microphone detected. Check macOS Sound Input settings.';
-        } else if (code === 'no-speech') {
-          detail = 'No speech heard. Tap mic and speak right away, or use "Maine yeh bola".';
-        }
+        const errorKey =
+          code === 'not-allowed' || code === 'service-not-allowed'
+            ? 'blocked'
+            : code === 'insecure-context'
+              ? 'insecure'
+              : code === 'network'
+                ? 'network'
+                : code === 'audio-capture'
+                  ? 'no_mic'
+                  : code === 'no-speech'
+                    ? 'no_speech'
+                    : 'generic';
+        if (errorKey === 'generic') console.warn('Speech recognition error', code);
+        const detail = t(meta.lang, `mic_errors.${errorKey}`);
         setVoiceErrorDetail(detail);
         const msg = t(meta.lang, 'replies.unclear');
         setSnapshot((prev) => {

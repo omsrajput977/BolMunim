@@ -19,6 +19,7 @@ import {
 import { getSupplierPayablePaise } from '@/domain/ledger';
 import { formatLocalDate, formatPaise } from '@/i18n/format';
 import { t } from '@/i18n';
+import { entrySubtitle } from '@/i18n/labels';
 
 type StockTab = 'low' | 'expiry' | 'dead' | 'demand' | 'suppliers';
 
@@ -51,6 +52,8 @@ export default function StockPage() {
     qtys: Record<string, string>;
   } | null>(null);
   const [mismatchNotice, setMismatchNotice] = useState<string | null>(null);
+  const [payAmount, setPayAmount] = useState('');
+  const [payMode, setPayMode] = useState<'cash' | 'upi'>('cash');
 
   const shop = shops[0];
   const lang: Lang = shop?.language ?? 'hi';
@@ -112,7 +115,12 @@ export default function StockPage() {
     if (res.mismatches.length > 0) {
       const m = res.mismatches[0];
       setMismatchNotice(
-        `${m.itemName}: ordered ${m.ordered}, received ${m.received} (${m.ordered - m.received} short).`
+        t(lang, 'stock.mismatch', {
+          item: m.itemName,
+          ordered: m.ordered,
+          received: m.received,
+          short: m.ordered - m.received,
+        })
       );
     } else {
       setMismatchNotice(null);
@@ -130,7 +138,7 @@ export default function StockPage() {
           onClick={handleReorderAll}
           className="min-h-[48px] px-3 rounded-bahi bg-ink text-paper font-bold text-sm"
         >
-          Order banao
+          {t(lang, 'stock.reorder_all')}
         </button>
       </div>
 
@@ -138,11 +146,11 @@ export default function StockPage() {
       <div className="flex gap-1.5 overflow-x-auto pb-1">
         {(
           [
-            ['low', `Kam hai (${lowItems.length})`],
-            ['expiry', `Expiry (${expiring.length})`],
-            ['dead', `Nahi bik raha (${deadStock.length})`],
-            ['demand', `Maang (${missedRanking.length})`],
-            ['suppliers', `Suppliers (${suppliers.length})`],
+            ['low', `${t(lang, 'stock.tab_low')} (${lowItems.length})`],
+            ['expiry', `${t(lang, 'stock.tab_expiry')} (${expiring.length})`],
+            ['dead', `${t(lang, 'stock.tab_dead')} (${deadStock.length})`],
+            ['demand', `${t(lang, 'stock.tab_demand')} (${missedRanking.length})`],
+            ['suppliers', `${t(lang, 'stock.tab_suppliers')} (${suppliers.length})`],
           ] as [StockTab, string][]
         ).map(([key, label]) => (
           <button
@@ -175,7 +183,7 @@ export default function StockPage() {
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search item..."
+            placeholder={t(lang, 'stock.search')}
             className="w-full min-h-[48px] px-3 rounded-bahi border border-rule bg-white"
           />
 
@@ -193,7 +201,7 @@ export default function StockPage() {
                   <div>
                     <div className="font-bold text-lg">{s.item.name}</div>
                     <div className="text-xs text-ink/75">
-                      Min level: {s.threshold ?? '-'} {s.item.unit}
+                      {t(lang, 'stock.min_level', { qty: s.threshold ?? '-', unit: s.item.unit })}
                     </div>
                   </div>
                   <div className="text-xl font-bold tnum text-bad">
@@ -222,7 +230,7 @@ export default function StockPage() {
                     <div className="text-xs text-ink/75">
                       {s.item.sellingPaise
                         ? formatPaise(s.item.sellingPaise, { lang, nativeDigits })
-                        : 'No rate'}
+                        : t(lang, 'stock.no_rate')}
                     </div>
                   </div>
                   <div className="font-bold tnum">
@@ -241,7 +249,7 @@ export default function StockPage() {
       {tab === 'expiry' && (
         <section className="space-y-2.5" data-testid="expiry-list">
           {expiring.length === 0 ? (
-            <p className="text-ink/75">No items expiring within 14 days.</p>
+            <p className="text-ink/75">{t(lang, 'stock.no_expiry')}</p>
           ) : (
             expiring.map(({ batch, item, daysLeft }) => (
               <div
@@ -253,7 +261,7 @@ export default function StockPage() {
                 <div>
                   <div className="font-bold text-lg">{item.name}</div>
                   <div className="text-sm text-ink/75">
-                    Qty: {batch.qty} {item.unit} · {formatLocalDate(batch.expiryDate, lang)}
+                    {batch.qty} {item.unit} · {formatLocalDate(batch.expiryDate, lang)}
                   </div>
                 </div>
                 <span
@@ -261,7 +269,9 @@ export default function StockPage() {
                     daysLeft <= 2 ? 'text-bad' : 'text-warn'
                   }`}
                 >
-                  {daysLeft <= 0 ? 'Expired' : `${daysLeft}d left`}
+                  {daysLeft <= 0
+                    ? t(lang, 'stock.expired')
+                    : t(lang, 'stock.days_left', { days: daysLeft })}
                 </span>
               </div>
             ))
@@ -273,7 +283,7 @@ export default function StockPage() {
       {tab === 'dead' && (
         <section className="space-y-2.5" data-testid="dead-stock-list">
           {deadStock.length === 0 ? (
-            <p className="text-ink/75">No dead stock.</p>
+            <p className="text-ink/75">{t(lang, 'stock.no_dead')}</p>
           ) : (
             deadStock.map((d) => (
               <div
@@ -283,11 +293,12 @@ export default function StockPage() {
                 <div>
                   <div className="font-bold text-lg">{d.item.name}</div>
                   <div className="text-sm text-ink/75">
-                    {d.stock} {d.item.unit} · No sale for {d.daysSinceLastSale} days
+                    {d.stock} {d.item.unit} ·{' '}
+                    {t(lang, 'stock.no_sale_days', { days: d.daysSinceLastSale })}
                   </div>
                 </div>
                 <div className="text-right">
-                  <div className="text-xs text-ink/70">Locked cash</div>
+                  <div className="text-xs text-ink/70">{t(lang, 'stock.locked_cash')}</div>
                   <div className="font-bold text-lg tnum text-warn">
                     {formatPaise(d.lockedValuePaise, { lang, nativeDigits })}
                   </div>
@@ -302,7 +313,7 @@ export default function StockPage() {
       {tab === 'demand' && (
         <section className="space-y-2.5" data-testid="missed-demand-list">
           {missedRanking.length === 0 ? (
-            <p className="text-ink/75">No missed demand logged this week.</p>
+            <p className="text-ink/75">{t(lang, 'stock.no_demand')}</p>
           ) : (
             missedRanking.map((m) => (
               <div
@@ -311,11 +322,11 @@ export default function StockPage() {
               >
                 <div>
                   <div className="font-bold text-lg">{m.name}</div>
-                  <div className="text-sm text-ink/75">Asked {m.count}x this week</div>
+                  <div className="text-sm text-ink/75">{t(lang, 'stock.asked_times', { count: m.count })}</div>
                 </div>
                 {m.suggestStocking && (
                   <span className="px-2.5 py-1 rounded-bahi bg-amber-50 border border-warn text-warn text-xs font-bold">
-                    Rakhna chahiye?
+                    {t(lang, 'stock.should_stock')}
                   </span>
                 )}
               </div>
@@ -343,7 +354,7 @@ export default function StockPage() {
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-lg">{sup?.name ?? 'Supplier'}</span>
                       <span className="text-xs font-bold px-2 py-0.5 rounded-bahi bg-slate-100 border border-rule">
-                        {ord.status}
+                        {t(lang, `stock.order_status.${ord.status}`)}
                       </span>
                     </div>
                     <div className="text-sm">
@@ -383,7 +394,7 @@ export default function StockPage() {
                           }}
                           className="min-h-[44px] px-3 rounded-bahi bg-ink text-paper text-sm font-bold"
                         >
-                          Receive delivery
+                          {t(lang, 'stock.receive')}
                         </button>
                       )}
                     </div>
@@ -393,7 +404,7 @@ export default function StockPage() {
           </div>
 
           <div className="space-y-2">
-            <h3 className="text-[22px] font-bold">Suppliers</h3>
+            <h3 className="text-[22px] font-bold">{t(lang, 'stock.tab_suppliers')}</h3>
             {suppliers.map((sup) => {
               const payable = getSupplierPayablePaise(entries, sup.id);
               const supSchemes = schemes.filter((sc) => sc.supplierId === sup.id);
@@ -401,19 +412,26 @@ export default function StockPage() {
                 <button
                   key={sup.id}
                   type="button"
-                  onClick={() => setSelectedSupplier(sup)}
+                  onClick={() => {
+                    setSelectedSupplier(sup);
+                    setPayMode('cash');
+                    setPayAmount(payable > 0 ? String(payable / 100) : '');
+                  }}
                   className="w-full text-left p-3 rounded-bahi border border-rule bg-white flex items-center justify-between gap-2"
                 >
                   <div>
                     <div className="font-bold text-lg">{sup.name}</div>
                     {supSchemes.length > 0 && (
                       <div className="text-xs text-ok font-bold">
-                        Scheme: buy {supSchemes[0].buyQty} get {supSchemes[0].freeQty} free
+                        {t(lang, 'stock.scheme', {
+                          buy: supSchemes[0].buyQty,
+                          free: supSchemes[0].freeQty,
+                        })}
                       </div>
                     )}
                   </div>
                   <div className="text-right">
-                    <div className="text-xs text-ink/70">Payable</div>
+                    <div className="text-xs text-ink/70">{t(lang, 'stock.payable')}</div>
                     <div className="font-bold text-lg tnum text-bad">
                       {formatPaise(payable, { lang, nativeDigits })}
                     </div>
@@ -444,18 +462,20 @@ export default function StockPage() {
               </button>
             </div>
             <div className="text-sm text-ink/80">
-              Cost: {selectedItem.costPaise ? formatPaise(selectedItem.costPaise) : 'Unknown'} ·
-              Selling: {selectedItem.sellingPaise ? formatPaise(selectedItem.sellingPaise) : 'Unknown'}
+              {t(lang, 'stock.cost')}:{' '}
+              {selectedItem.costPaise ? formatPaise(selectedItem.costPaise) : t(lang, 'stock.unknown')} ·{' '}
+              {t(lang, 'stock.selling')}:{' '}
+              {selectedItem.sellingPaise ? formatPaise(selectedItem.sellingPaise) : t(lang, 'stock.unknown')}
             </div>
             <div className="space-y-1">
-              <div className="font-bold text-sm">Supplier price quotes</div>
+              <div className="font-bold text-sm">{t(lang, 'stock.quotes')}</div>
               {compareSupplierPrices(selectedItem.id, quotes, suppliers).map((q, idx) => (
                 <div
                   key={q.supplier.id}
                   className="flex justify-between text-sm p-2 rounded-bahi bg-white border border-rule"
                 >
                   <span>
-                    {q.supplier.name} {idx === 0 ? '(Cheapest)' : ''}
+                    {q.supplier.name} {idx === 0 ? `(${t(lang, 'stock.cheapest')})` : ''}
                   </span>
                   <span className="font-bold tnum">
                     {formatPaise(q.ratePaise)}/{q.unit}
@@ -486,26 +506,83 @@ export default function StockPage() {
               </button>
             </div>
             <div className="text-xl font-bold tnum text-bad">
-              Payable: {formatPaise(getSupplierPayablePaise(entries, selectedSupplier.id))}
+              {t(lang, 'stock.payable')}:{' '}
+              {formatPaise(getSupplierPayablePaise(entries, selectedSupplier.id), { lang, nativeDigits })}
             </div>
-            {getSupplierPayablePaise(entries, selectedSupplier.id) > 0 && (
-              <button
-                type="button"
-                onClick={async () => {
-                  await commitSupplierPayment(db, {
-                    supplierId: selectedSupplier.id,
-                    supplierName: selectedSupplier.name,
-                    amountPaise: 50000,
-                    mode: 'cash',
-                    enteredBy,
-                  });
-                  setSelectedSupplier(null);
-                }}
-                className="w-full min-h-[52px] rounded-bahi bg-ok text-paper font-bold"
-              >
-                Record ₹500 Payment (Cash)
-              </button>
-            )}
+            {/* S9: pay any amount, cash or UPI (also by voice: "Ramesh ko 2000 diye") */}
+            <form
+              data-testid="supplier-pay-form"
+              className="space-y-2"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const amountPaise = Math.round(Number(payAmount) * 100);
+                if (!Number.isFinite(amountPaise) || amountPaise <= 0) return;
+                await commitSupplierPayment(db, {
+                  supplierId: selectedSupplier.id,
+                  supplierName: selectedSupplier.name,
+                  amountPaise,
+                  mode: payMode,
+                  enteredBy,
+                });
+                setPayAmount('');
+              }}
+            >
+              <label className="block">
+                <span className="block text-sm font-bold mb-1">{t(lang, 'stock.pay_amount')}</span>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="1"
+                  step="any"
+                  data-testid="supplier-pay-amount"
+                  value={payAmount}
+                  onChange={(e) => setPayAmount(e.target.value)}
+                  className="w-full min-h-[52px] px-3 rounded-bahi border border-ink bg-white text-lg tnum"
+                />
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {(['cash', 'upi'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    aria-pressed={payMode === m}
+                    onClick={() => setPayMode(m)}
+                    className={`min-h-[52px] rounded-bahi border-2 font-bold ${
+                      payMode === m ? 'border-ink bg-ink text-paper' : 'border-rule bg-white'
+                    }`}
+                  >
+                    {t(lang, `common.${m}`)}
+                  </button>
+                ))}
+                <button
+                  type="submit"
+                  disabled={!(Number(payAmount) > 0)}
+                  className="min-h-[52px] rounded-bahi bg-ok text-paper font-bold disabled:opacity-50"
+                >
+                  {t(lang, 'stock.pay')}
+                </button>
+              </div>
+            </form>
+            {/* S9: purchases and payments with this supplier */}
+            <div className="ruled-paper border-t border-rule max-h-48 overflow-y-auto">
+              {entries
+                .filter(
+                  (e) =>
+                    e.supplierId === selectedSupplier.id && !e.reversedBy && !e.reversalOf
+                )
+                .sort((a, b) => b.at.localeCompare(a.at))
+                .slice(0, 10)
+                .map((e) => (
+                  <div key={e.id} className="ruled-row py-2 flex justify-between gap-2 text-sm">
+                    <span>
+                      {formatLocalDate(e.at, lang)} · {entrySubtitle(lang, e)}
+                    </span>
+                    <span className="font-bold tnum">
+                      {formatPaise(e.amountPaise, { lang, nativeDigits })}
+                    </span>
+                  </div>
+                ))}
+            </div>
           </div>
         </div>
       )}
@@ -562,11 +639,12 @@ export default function StockPage() {
             onSubmit={handleConfirmReceive}
             className="w-full max-w-md bg-paper border-t-4 border-marigold rounded-t-bahi p-4 space-y-3 pb-6"
           >
-            <h3 className="text-[22px] font-bold">Receive delivery</h3>
+            <h3 className="text-[22px] font-bold">{t(lang, 'stock.receive')}</h3>
             {receiveModal.order.lines.map((l) => (
               <label key={l.itemId} className="block space-y-1">
                 <span className="font-bold text-sm">
-                  {itemsById.get(l.itemId)?.name ?? l.itemId} (Ordered {l.qty} {l.unit})
+                  {itemsById.get(l.itemId)?.name ?? l.itemId} (
+                  {t(lang, 'stock.ordered_qty', { qty: l.qty, unit: l.unit })})
                 </span>
                 <input
                   type="number"
@@ -595,7 +673,7 @@ export default function StockPage() {
                 data-testid="confirm-receive-btn"
                 className="min-h-[52px] rounded-bahi bg-ok text-paper font-bold"
               >
-                Confirm receipt
+                {t(lang, 'stock.confirm_receipt')}
               </button>
             </div>
           </form>

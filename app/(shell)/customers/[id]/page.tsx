@@ -19,6 +19,7 @@ import {
   formatPhoneGrouped,
 } from '@/i18n/format';
 import { SUPPORTED_LANGS, t } from '@/i18n';
+import { entrySubtitle, entryTitle, entryTypeLabel } from '@/i18n/labels';
 import { TrustBadge } from '@/ui/TrustBadge';
 import { CheckCircleIcon } from '@/ui/Icons';
 
@@ -35,6 +36,7 @@ export default function CustomerDetailPage() {
     []
   );
   const items = useLiveQuery(() => db.items.toArray(), [], []);
+  const itemsById = new Map(items.map((i) => [i.id, i]));
   const voiceLogs = useLiveQuery(() => db.voiceLogs.toArray(), [], []);
 
   const [statementText, setStatementText] = useState<string | null>(null);
@@ -136,33 +138,37 @@ export default function CustomerDetailPage() {
           {customer.phone && <span>{formatPhoneGrouped(customer.phone)}</span>}
           <span>{custLangName}</span>
           {customer.creditLimitPaise && (
-            <span>Limit: {formatPaise(customer.creditLimitPaise, { lang, nativeDigits })}</span>
+            <span>
+              {t(lang, 'customer.limit', {
+                amount: formatPaise(customer.creditLimitPaise, { lang, nativeDigits }),
+              })}
+            </span>
           )}
         </div>
         {customer.promiseToPay && (
           <div className="inline-block px-2.5 py-1 rounded-bahi bg-amber-50 border border-warn/40 text-warn text-sm font-bold">
-            Promise: {customer.promiseToPay.date}
+            {t(lang, 'vasooli.promise_chip', { date: customer.promiseToPay.date })}
           </div>
         )}
         <div className="pt-2 border-t border-rule flex items-baseline justify-between">
-          <span className="text-base text-ink/75">Balance</span>
+          <span className="text-base text-ink/75">{t(lang, 'customer.balance')}</span>
           <span className="text-3xl font-bold tnum text-bad">
             {formatPaise(ageing.balancePaise, { lang, nativeDigits })}
           </span>
         </div>
         {ageing.oldestUnpaidDays > 0 && (
           <div className="text-sm text-ink/75">
-            Oldest unpaid: {ageing.oldestUnpaidDays} days
+            {t(lang, 'customer.oldest_unpaid', { days: ageing.oldestUnpaidDays })}
           </div>
         )}
         {usualItems.length > 0 && (
           <div className="text-sm text-ink/80 pt-1">
-            Usual items: {usualItems.join(', ')}
-            {typicalGapDays !== null ? ` (every ~${typicalGapDays}d)` : ''}
+            {t(lang, 'customer.usual_items', { items: usualItems.join(', ') })}
+            {typicalGapDays !== null ? ` ${t(lang, 'customer.every_days', { days: typicalGapDays })}` : ''}
           </div>
         )}
         <label className="flex items-center justify-between pt-2 border-t border-rule text-sm cursor-pointer">
-          <span>Reminders opted out</span>
+          <span>{t(lang, 'customer.no_reminders')}</span>
           <input
             type="checkbox"
             checked={customer.remindersOptOut}
@@ -178,19 +184,19 @@ export default function CustomerDetailPage() {
           onClick={handleOpenStatement}
           className="min-h-[56px] rounded-bahi bg-ink text-paper font-bold text-base"
         >
-          Hisaab bhejo
+          {t(lang, 'customer.send_statement')}
         </button>
         <Link
           href="/vasooli"
           className="min-h-[56px] rounded-bahi border-2 border-ink bg-white text-ink font-bold text-base inline-flex items-center justify-center"
         >
-          Yaad dilao
+          {t(lang, 'vasooli.remind_one')}
         </Link>
       </div>
 
       {/* Full dated ledger with Voice-confirmed badges & transcripts */}
       <section>
-        <h3 className="text-[22px] font-bold mb-2">Ledger ({activeCustEntries.length})</h3>
+        <h3 className="text-[22px] font-bold mb-2">{t(lang, 'customer.ledger', { count: activeCustEntries.length })}</h3>
         <div className="ruled-paper border-t border-rule">
           {activeCustEntries.map((e) => {
             const vlog = e.voiceLogId ? voiceLogById.get(e.voiceLogId) : undefined;
@@ -198,10 +204,12 @@ export default function CustomerDetailPage() {
               <div key={e.id} className="ruled-row py-3 space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <div className="font-bold text-base">{e.type}</div>
+                    <div className="font-bold text-base">
+                      {e.lines?.length ? entryTitle(lang, e, { itemsById }) : entryTypeLabel(lang, e.type)}
+                    </div>
                     <div className="text-xs text-ink/75">
                       {formatLocalDate(e.at, lang)} {formatLocalTime(e.at, lang)} ·{' '}
-                      {e.mode ?? 'cash'}
+                      {entrySubtitle(lang, e)}
                     </div>
                   </div>
                   <div className="text-lg font-bold tnum">

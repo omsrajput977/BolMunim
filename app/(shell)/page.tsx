@@ -15,6 +15,7 @@ import {
 import { reverseLedgerGroup } from '@/db/outbox';
 import { formatLocalDate, formatLocalTime, formatPaise } from '@/i18n/format';
 import { t } from '@/i18n';
+import { entrySubtitle, entryTitle } from '@/i18n/labels';
 import { TrustBadge } from '@/ui/TrustBadge';
 import { useVoice } from '@/ui/VoiceContext';
 import { CheckCircleIcon } from '@/ui/Icons';
@@ -88,6 +89,7 @@ export default function HomePage() {
   const licenseCount = licenses.filter((l) => l.dueDate <= thirtyDaysAhead).length;
 
   const custById = new Map(customers.map((c) => [c.id, c]));
+  const itemsById = new Map(items.map((i) => [i.id, i]));
   const voiceLogById = new Map(voiceLogs.map((v) => [v.id, v]));
 
   const filteredCustomers = customers
@@ -180,7 +182,7 @@ export default function HomePage() {
           onClick={() => setDebugOpen(true)}
           className="min-h-[48px] px-3 rounded-bahi border border-rule bg-white text-sm font-bold"
         >
-          Maine yeh bola
+          {t(lang, 'debug.open_button')}
         </button>
         <button
           type="button"
@@ -252,11 +254,11 @@ export default function HomePage() {
                 >
                   <div className="min-w-0">
                     <div className="font-bold text-base truncate">
-                      {custName || entry.note || entry.type}
+                      {entryTitle(lang, entry, { customerName: custName, itemsById })}
                     </div>
                     <div className="text-sm text-ink/75 flex items-center gap-2 flex-wrap">
                       <span>
-                        {formatLocalTime(entry.at, lang)} · {entry.mode ?? entry.type}
+                        {formatLocalTime(entry.at, lang)} · {entrySubtitle(lang, entry)}
                       </span>
                       {entry.voiceLogId && (
                         <span className="inline-flex items-center gap-0.5 text-ok text-xs font-bold">
@@ -305,9 +307,12 @@ export default function HomePage() {
           <div className="w-full max-w-md bg-paper border-t-4 border-bahi-red rounded-t-bahi p-4 space-y-3 pb-6">
             <div className="flex items-center justify-between">
               <h3 className="text-[22px] font-bold">
-                {selectedEntry.customerId
-                  ? custById.get(selectedEntry.customerId)?.name
-                  : selectedEntry.type}
+                {entryTitle(lang, selectedEntry, {
+                  customerName: selectedEntry.customerId
+                    ? custById.get(selectedEntry.customerId)?.name
+                    : undefined,
+                  itemsById,
+                })}
               </h3>
               <button
                 type="button"
@@ -322,8 +327,7 @@ export default function HomePage() {
             </div>
             <div className="text-sm text-ink/80">
               {formatLocalDate(selectedEntry.at, lang)}{' '}
-              {formatLocalTime(selectedEntry.at, lang)} · {selectedEntry.type} (
-              {selectedEntry.mode ?? 'cash'})
+              {formatLocalTime(selectedEntry.at, lang)} · {entrySubtitle(lang, selectedEntry)}
             </div>
             {selectedEntry.voiceLogId && voiceLogById.get(selectedEntry.voiceLogId) && (
               <div className="p-3 rounded-bahi bg-white border border-rule space-y-1">
