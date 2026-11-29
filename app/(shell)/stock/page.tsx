@@ -613,10 +613,11 @@ export default function StockPage() {
               type="button"
               data-testid="send-supplier-order-wa"
               onClick={async () => {
-                await markSupplierOrderSent(db, orderPreview.order.id);
-                const digits = orderPreview.supplier.phone?.slice(-10) ?? '';
+                // Open first, inside the tap, so popup blockers allow it.
+                const digits = orderPreview.supplier.phone?.replace(/\D/g, '').slice(-10) ?? '';
                 const url = `https://wa.me/${digits ? `91${digits}` : ''}?text=${encodeURIComponent(orderPreview.text)}`;
                 window.open(url, '_blank', 'noopener,noreferrer');
+                await markSupplierOrderSent(db, orderPreview.order.id);
                 setOrderPreview(null);
               }}
               className="w-full min-h-[56px] rounded-bahi bg-ok text-paper font-bold text-lg"

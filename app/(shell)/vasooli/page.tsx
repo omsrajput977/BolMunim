@@ -77,10 +77,12 @@ export default function VasooliPage() {
     const cust = custById.get(rem.customerId);
     const digits = cust?.phone?.replace(/\D/g, '').slice(-10) ?? '';
     const waUrl = `https://wa.me/${digits ? `91${digits}` : ''}?text=${encodeURIComponent(rem.text)}`;
-    await updateReminderStatus(db, rem.id, 'SENT_MARKED');
+    // Open WhatsApp synchronously inside the tap: browsers (Safari above all)
+    // block window.open once an await has run, losing the user activation.
     if (typeof window !== 'undefined') {
       window.open(waUrl, '_blank', 'noopener,noreferrer');
     }
+    await updateReminderStatus(db, rem.id, 'SENT_MARKED');
   };
 
   const optedOutCustomers = customers.filter((c) => c.remindersOptOut);

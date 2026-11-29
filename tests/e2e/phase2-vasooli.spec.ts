@@ -49,10 +49,10 @@ test.describe('Phase 2 E2E: Bol-Vasooli Reminders & Weekly Cap', () => {
 
     // Click Send on Sharma ji -> opens wa.me with exact phone & encoded message
     await page.getByTestId('reminder-send-Sharma ji').click();
-    const openedUrls = await page.evaluate(
-      () => (window as unknown as { __openedUrls: string[] }).__openedUrls
-    );
-    expect(openedUrls.length).toBe(1);
+    const readOpened = () =>
+      page.evaluate(() => (window as unknown as { __openedUrls: string[] }).__openedUrls);
+    await expect.poll(async () => (await readOpened()).length).toBe(1);
+    const openedUrls = await readOpened();
     expect(openedUrls[0]).toContain('https://wa.me/919000000101?text=');
     expect(decodeURIComponent(openedUrls[0])).toContain('500');
 
