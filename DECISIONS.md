@@ -78,8 +78,34 @@ This document records implementation choices made where the specification allows
 20. **Offline `PendingVoice` Safety (`src/ui/VoiceContext.tsx` & `src/ui/VoiceOverlays.tsx`)**
     - Queued offline audio processed after reconnect is placed in the **"Pending confirmation"** tray (`status: 'processed'`) and requires an explicit owner tap before entering the confirmation sheet—never auto-committing ledger entries.
 
+## Phase 7: Security, correctness, localisation and production readiness
 
+21. **Two actions in one sentence are confirmed one after another (`src/dialogue/stateMachine.ts`)**
+    - Section 6.5 asks for one combined read-back. Each action can trigger its own risk check (credit warning, duplicate, high amount, payment above balance), and a single "haan" covering two entries could save one the owner never heard a warning for. The remaining intents wait in `queuedIntents`; after each save (or "nahi") the next is read back immediately, and "cancel" drops the rest. The clause splitter (`splitIntoClauses`) only breaks at "aur/and/phir" when the left side ends in a finished action, so item lists stay whole.
 
+22. **Cloud backup is scoped by a device backup code (`src/db/sync.ts`, `app/api/sync/*`)**
+    - Nothing is pushed until the owner opts in. Opting in creates a 256-bit backup code kept on the phone and queues a full snapshot. The server stores rows under `sha256(code)` and never sees or keeps the code, so pulling with a code returns only that shop's rows. There are no accounts: losing the code means the backup cannot be restored, which Settings says plainly.
 
+23. **Public orders reach the owner through a key-addressed inbox (`app/api/inbox/[slug]`)**
+    - Each owner device has a secret inbox key; links and QR posters carry only its public hash (`?to=`). Anyone can post an order to the hash, only the key holder can read it, and no device can claim a slug and lock out another. Imported orders are re-priced from the owner's own catalogue; client-sent prices, totals, statuses and customer ids are ignored.
 
+24. **Supabase is server-only with the service-role key (`supabase/migrations/0001`)**
+    - Row level security is on with no anon or authenticated grants, so a leaked anon key exposes nothing. The spec listed `SUPABASE_ANON_KEY`; it is replaced by `SUPABASE_SERVICE_ROLE_KEY`, read only in API routes.
 
+25. **LLM parsing uses structured output (`src/nlu/anthropicParser.ts`, `src/nlu/llmSchema.ts`)**
+    - The JSON schema mirrors RuleParser's slot keys so the dialogue manager reads both parsers the same way; Zod still validates. Default model `claude-opus-5-5` at low effort (short extraction on the speaking path); `LLM_MODEL` can choose a faster model. Refusals and truncation fall back to the rule parser. Only the transcript, date and entity names are sent.
+
+26. **Morning briefing without delaying the first entry (`src/domain/briefing.ts`)**
+    - "Aaj ka hisaab shuru" speaks dues, low stock, expiries within 2 days and licences due. The once-a-day urgent alert (S4, H10) is appended to the reply of the first finished turn instead of being spoken before listening, so the first entry of a busy morning is never held up. All dates are compared in IST.
+
+27. **Festival dates are confirmed by the owner (`src/domain/festivals.ts`)**
+    - Section 9.5 forbids guessing lunisolar dates. The owner enters each festival date once (stored in shop settings, so it backs up); only confirmed dates, or fixed provisional ones marked unconfirmed, drive the 14-day festival hints and messages.
+
+28. **Only the active language is bundled (`src/i18n/index.ts`)**
+    - Hindi ships in the main bundle; English, Tamil, Kannada and Marathi load on demand. The shell renders after the active language arrives, and code that renders a customer's language (reminders, statements, nudges) loads it first. `tests/unit/i18n-coverage.test.ts` keeps every language complete, so Hindi fallback only covers the moment of loading.
+
+29. **Owner-facing documents stay in English**
+    - The financial passport, GST summary and B2B invoice are read by banks and accountants, so their content stays in English while the screens around them follow the owner's language.
+
+30. **Destructive actions need the shop name (`app/(shell)/settings/page.tsx`)**
+    - "Delete all" and "Load demo data" (which replaces real records) need the shop name typed or dictated, then a tap: the spec's spoken-plus-tapped confirmation without relying on the global mic, which would route the words to the dialogue manager. Helpers cannot see export or delete.
