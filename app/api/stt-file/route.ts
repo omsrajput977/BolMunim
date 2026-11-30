@@ -16,6 +16,19 @@ const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 MB (~60s max compressed or ~5m 1
 const allowSttGet = createRateLimiter(30, 60_000);
 const allowSttPost = createRateLimiter(20, 60_000);
 
+function inferAudioFilename(audio: Blob): string {
+  const rawName = typeof (audio as { name?: unknown }).name === 'string' ? (audio as File).name : '';
+  if (/\.(wav|webm|mp3|m4a|ogg|opus|flac|mp4|aac)$/i.test(rawName)) {
+    return rawName;
+  }
+  const mime = (audio.type || '').toLowerCase();
+  if (mime.includes('wav')) return 'voice.wav';
+  if (mime.includes('mpeg') || mime.includes('mp3')) return 'voice.mp3';
+  if (mime.includes('mp4') || mime.includes('m4a')) return 'voice.m4a';
+  if (mime.includes('ogg')) return 'voice.ogg';
+  return 'voice.webm';
+}
+
 function parseDictionaryContextField(raw: FormDataEntryValue | null): string[] {
   if (typeof raw !== 'string' || !raw.trim()) return [];
   try {
@@ -50,7 +63,7 @@ async function callOpenAiCompatibleStt(config: {
   apiKey: string;
 }): Promise<string> {
   const upstreamForm = new FormData();
-  upstreamForm.append('file', config.audio, 'voice.webm');
+  upstreamForm.append('file', config.audio, inferAudioFilename(config.audio));
   upstreamForm.append('model', config.model);
   upstreamForm.append('language', config.lang);
   const res = await fetch(config.url, {
@@ -133,10 +146,15 @@ export async function POST(req: NextRequest) {
     }
 
     if (provider === 'sarvam') {
+      const model = process.env.STT_FILE_MODEL?.trim() || 'saaras:v4';
+      const mode = process.env.STT_FILE_MODE?.trim() || 'codemix';
       const upstreamForm = new FormData();
-      upstreamForm.append('file', audio, 'voice.webm');
+      upstreamForm.append('file', audio, inferAudioFilename(audio));
       upstreamForm.append('language_code', getSpeechLocale(lang));
-      upstreamForm.append('model', 'saarika:v2');
+      upstreamForm.append('model', model);
+      if (model.startsWith('saaras')) {
+        upstreamForm.append('mode', mode);
+      }
       const res = await fetch('https://api.sarvam.ai/speech-to-text', {
         method: 'POST',
         signal: AbortSignal.timeout(15_000),
@@ -144,10 +162,21 @@ export async function POST(req: NextRequest) {
         body: upstreamForm,
       });
       if (!res.ok) throw new Error(`Sarvam STT HTTP ${res.status}`);
-      const json = (await res.json()) as { transcript?: string };
+      const json = (await res.json()) as {
+        transcript?: string;
+        language_code?: string | null;
+        language_probability?: number | null;
+      };
       return NextResponse.json({
         ok: true,
-        data: { transcript: json.transcript ?? '', confidence: 0.85 },
+        data: {
+          transcript: (json.transcript ?? '').trim(),
+          confidence:
+            typeof json.language_probability === 'number'
+              ? json.language_probability
+              : 0.9,
+          detectedLanguage: json.language_code ?? undefined,
+        },
       });
     }
 

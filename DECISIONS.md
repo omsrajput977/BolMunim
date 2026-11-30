@@ -127,4 +127,9 @@ This document records implementation choices made where the specification allows
     - Browser audio (recorded counter mic, offline queued audio, and uploaded voice notes) is resampled to 16 kHz mono 16-bit PCM WAV via Web Audio API and uploaded with active shop customer/item names in `context.dictionary_context` plus warm-up calls on `GET /api/stt-file`.
     - `WisprFlowSttProvider` and `wavEncoder` load lazily on demand so the Home `/` client bundle stays within the 200 KB budget while defaulting seamlessly to `auto`.
 
+35. **Generalized Cloud Live Mic & Sarvam AI `saaras:v4` `codemix` (`src/voice/cloudStt.ts`, `app/api/stt-file/route.ts`)**
+    - Upgraded the Sarvam REST integration from deprecated `saarika:v2` to `saaras:v4` with `mode=codemix` (and MIME-preserving filenames) so mixed Hinglish/Tanglish speech preserves English SKU names (`Surf Excel`, `UPI`) alongside Indian numbers.
+    - Replaced `WisprFlowSttProvider` with generalized `CloudSttProvider`, allowing `STT_FILE_PROVIDER=sarvam` (as well as `groq`, `whisper`, or `wisprflow`) to power live counter dictation, `/order/[slug]` voice input, uploaded voice notes, and offline replay seamlessly when `STT_FILE_API_KEY` is configured.
+
+
 

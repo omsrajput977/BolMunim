@@ -90,8 +90,8 @@ test.describe('Phase 6 E2E: Offline Sync, Tamil Voice Switch & 360px Viewport La
 
     // Verify Settings STT engine toggle works cleanly and 360px viewport has zero overflow
     await page.goto('/settings');
-    await page.getByTestId('stt-engine-wisprflow').click();
-    await expect(page.getByTestId('wisprflow-missing-note')).toBeVisible();
+    await page.getByTestId('stt-engine-cloud').click();
+    await expect(page.getByTestId('cloud-stt-missing-note')).toBeVisible();
     await page.getByTestId('stt-engine-auto').click();
 
     // Verify 360px viewport width has zero horizontal overflow across primary routes

@@ -560,19 +560,31 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      const useWispr =
-        meta.voiceSttEngine === 'wisprflow' ||
-        (meta.voiceSttEngine !== 'browser' &&
-          healthSttRef.current.sttFile &&
-          healthSttRef.current.sttFileProvider === 'wisprflow');
+      const engine = meta.voiceSttEngine ?? 'auto';
+      const serverProvider = healthSttRef.current.sttFileProvider;
+      const useCloudStt =
+        engine === 'cloud' ||
+        engine === 'sarvam' ||
+        engine === 'wisprflow' ||
+        (engine === 'auto' && healthSttRef.current.sttFile);
 
-      if (useWispr) {
-        const [{ WisprFlowSttProvider }, { loadShopDictionaryContext }] = await Promise.all([
-          import('@/voice/wisprFlowStt'),
-          import('@/voice/audioUpload'),
+      if (useCloudStt) {
+        const effectiveProvider =
+          engine === 'wisprflow'
+            ? 'wisprflow'
+            : serverProvider || (engine === 'sarvam' ? 'sarvam' : 'cloud');
+        const isWispr = effectiveProvider === 'wisprflow';
+        const [{ CloudSttProvider }, uploadMod] = await Promise.all([
+          import('@/voice/cloudStt'),
+          isWispr ? import('@/voice/audioUpload') : Promise.resolve(null),
         ]);
-        sttRef.current = new WisprFlowSttProvider({
-          getDictionaryContext: () => loadShopDictionaryContext(db),
+        sttRef.current = new CloudSttProvider({
+          providerName: effectiveProvider,
+          require16kHzWav: isWispr,
+          warmupOnStart: isWispr,
+          getDictionaryContext: uploadMod
+            ? () => uploadMod.loadShopDictionaryContext(db)
+            : undefined,
         });
       } else {
         sttRef.current = new WebSpeechSttProvider();

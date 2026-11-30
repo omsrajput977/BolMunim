@@ -81,10 +81,16 @@ export default function PublicOrderPage() {
       stop: () => void;
     } = browserStt;
 
-    if ((caps.sttFile && caps.sttFileProvider === 'wisprflow') || (!browserStt.isSupported() && caps.sttFile)) {
-      const { WisprFlowSttProvider } = await import('@/voice/wisprFlowStt');
-      stt = new WisprFlowSttProvider({
-        getDictionaryContext: async () => items.map((i) => i.name).slice(0, 100),
+    if (caps.sttFile) {
+      const { CloudSttProvider } = await import('@/voice/cloudStt');
+      const isWispr = caps.sttFileProvider === 'wisprflow';
+      stt = new CloudSttProvider({
+        providerName: caps.sttFileProvider ?? 'cloud-stt',
+        require16kHzWav: isWispr,
+        warmupOnStart: isWispr,
+        getDictionaryContext: isWispr
+          ? async () => items.map((i) => i.name).slice(0, 100)
+          : undefined,
       });
     }
 

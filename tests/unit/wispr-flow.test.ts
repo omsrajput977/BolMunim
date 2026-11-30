@@ -15,9 +15,11 @@ import {
   toWisprLanguageList,
 } from '@/voice/wisprFlowServer';
 
-describe('Wispr Flow voice integration', () => {
+describe('Cloud STT voice integration (Sarvam AI & Wispr Flow)', () => {
   const savedProvider = process.env.STT_FILE_PROVIDER;
   const savedKey = process.env.STT_FILE_API_KEY;
+  const savedModel = process.env.STT_FILE_MODEL;
+  const savedMode = process.env.STT_FILE_MODE;
   let ipSeq = 1;
   const nextIp = () => `10.12.0.${++ipSeq}`;
 
@@ -27,6 +29,10 @@ describe('Wispr Flow voice integration', () => {
     else process.env.STT_FILE_PROVIDER = savedProvider;
     if (savedKey === undefined) delete process.env.STT_FILE_API_KEY;
     else process.env.STT_FILE_API_KEY = savedKey;
+    if (savedModel === undefined) delete process.env.STT_FILE_MODEL;
+    else process.env.STT_FILE_MODEL = savedModel;
+    if (savedMode === undefined) delete process.env.STT_FILE_MODE;
+    else process.env.STT_FILE_MODE = savedMode;
   });
 
   it('encodes normalized Float32 audio into canonical 16kHz mono 16-bit PCM WAV', () => {
@@ -179,5 +185,63 @@ describe('Wispr Flow voice integration', () => {
       })
     );
     expect(errRes.status).toBe(502);
+  });
+
+  it('routes Sarvam AI live/file audio to saaras:v4 in codemix mode with preserved filename and probability', async () => {
+    process.env.STT_FILE_PROVIDER = 'sarvam';
+    process.env.STT_FILE_API_KEY = 'sarvam-test-key';
+
+    let capturedUrl = '';
+    let capturedInit: RequestInit | undefined;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        capturedUrl = typeof input === 'string' ? input : input.toString();
+        capturedInit = init;
+        return new Response(
+          JSON.stringify({
+            request_id: 'req-sarvam-1',
+            transcript: 'Sharma ji के 350 उधार लिखो',
+            language_code: 'hi-IN',
+            language_probability: 0.94,
+          }),
+          { status: 200 }
+        );
+      })
+    );
+
+    const fd = new FormData();
+    fd.append('audio', new Blob(['fake-webm-bytes'], { type: 'audio/webm' }), 'clip.webm');
+    fd.append('lang', 'hi');
+
+    const res = await sttFilePost(
+      new NextRequest('http://localhost:3000/api/stt-file', {
+        method: 'POST',
+        headers: { 'x-forwarded-for': nextIp() },
+        body: fd,
+      })
+    );
+    const json = (await res.json()) as {
+      ok: boolean;
+      data?: { transcript: string; confidence: number; detectedLanguage?: string };
+    };
+
+    expect(res.status).toBe(200);
+    expect(json.ok).toBe(true);
+    expect(json.data).toEqual({
+      transcript: 'Sharma ji के 350 उधार लिखो',
+      confidence: 0.94,
+      detectedLanguage: 'hi-IN',
+    });
+    expect(capturedUrl).toBe('https://api.sarvam.ai/speech-to-text');
+    expect((capturedInit?.headers as Record<string, string>)['api-subscription-key']).toBe(
+      'sarvam-test-key'
+    );
+    const sentBody = capturedInit?.body as FormData;
+    expect(sentBody.get('model')).toBe('saaras:v4');
+    expect(sentBody.get('mode')).toBe('codemix');
+    expect(sentBody.get('language_code')).toBe('hi-IN');
+    const sentFile = sentBody.get('file') as File;
+    expect(sentFile.name).toBe('clip.webm');
   });
 });

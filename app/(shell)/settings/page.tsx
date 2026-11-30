@@ -293,11 +293,13 @@ export default function SettingsPage() {
             {(
               [
                 { id: 'auto', label: t(lang, 'settings.stt_auto') },
-                { id: 'wisprflow', label: t(lang, 'settings.stt_wisprflow') },
+                { id: 'cloud', label: t(lang, 'settings.stt_cloud') },
                 { id: 'browser', label: t(lang, 'settings.stt_browser') },
               ] as const
             ).map((opt) => {
-              const currentEngine = shop.settings.voiceSttEngine ?? 'auto';
+              const rawEngine = shop.settings.voiceSttEngine ?? 'auto';
+              const currentEngine =
+                rawEngine === 'sarvam' || rawEngine === 'wisprflow' ? 'cloud' : rawEngine;
               return (
                 <button
                   key={opt.id}
@@ -315,12 +317,19 @@ export default function SettingsPage() {
               );
             })}
           </div>
-          {(shop.settings.voiceSttEngine ?? 'auto') === 'wisprflow' &&
-            (!health.sttFile || health.sttFileProvider !== 'wisprflow') && (
-              <p className="text-xs text-warn" data-testid="wisprflow-missing-note">
-                {t(lang, 'settings.stt_wisprflow_missing')}
-              </p>
-            )}
+          {(() => {
+            const rawEngine = shop.settings.voiceSttEngine ?? 'auto';
+            const isCloudSelected =
+              rawEngine === 'cloud' || rawEngine === 'sarvam' || rawEngine === 'wisprflow';
+            return (
+              isCloudSelected &&
+              !health.sttFile && (
+                <p className="text-xs text-warn" data-testid="cloud-stt-missing-note">
+                  {t(lang, 'settings.stt_cloud_missing')}
+                </p>
+              )
+            );
+          })()}
         </div>
 
         <label className="flex items-center justify-between gap-3 cursor-pointer">

@@ -3,6 +3,13 @@ import { transcribeAudioBlob } from './audioUpload';
 import { SttError } from './webSpeechStt';
 import type { SttOptions, SttProvider, SttResult } from './types';
 
+export interface CloudSttOptions {
+  providerName?: string;
+  require16kHzWav?: boolean;
+  warmupOnStart?: boolean;
+  getDictionaryContext?: () => Promise<string[]>;
+}
+
 function mapMicError(err: unknown): SttError {
   const name = err && typeof err === 'object' ? (err as { name?: string }).name : undefined;
   const msg = err instanceof Error ? err.message : String(err ?? 'Microphone error');
@@ -16,19 +23,24 @@ function mapMicError(err: unknown): SttError {
 }
 
 /**
- * Live microphone STT provider backed by Wispr Flow (`/api/stt-file`).
- * Captures mic audio cleanly, auto-stops after post-speech silence (or tap),
- * resamples to 16 kHz mono PCM WAV, and supplies shop `dictionary_context`.
+ * Live microphone STT provider backed by `/api/stt-file` (Sarvam AI saaras:v4,
+ * Groq Whisper, OpenAI Whisper, or Wispr Flow). Captures mic audio cleanly,
+ * auto-stops after post-speech silence (or tap), and sends speech to the server.
  */
-export class WisprFlowSttProvider implements SttProvider {
-  readonly name = 'wispr-flow';
+export class CloudSttProvider implements SttProvider {
+  readonly name: string;
   private activeRecorder: MediaRecorder | null = null;
   private activeStream: MediaStream | null = null;
   private aborted = false;
   private cleanupFn: (() => void) | null = null;
+  private readonly require16kHzWav: boolean;
+  private readonly warmupOnStart: boolean;
   private readonly getDictionaryContext?: () => Promise<string[]>;
 
-  constructor(options?: { getDictionaryContext?: () => Promise<string[]> }) {
+  constructor(options?: CloudSttOptions) {
+    this.name = options?.providerName ?? 'cloud-stt';
+    this.require16kHzWav = Boolean(options?.require16kHzWav);
+    this.warmupOnStart = Boolean(options?.warmupOnStart);
     this.getDictionaryContext = options?.getDictionaryContext;
   }
 
@@ -59,8 +71,9 @@ export class WisprFlowSttProvider implements SttProvider {
     this.abort();
     this.aborted = false;
 
-    // Warm up Wispr Flow session concurrently while opening the mic.
-    fetch('/api/stt-file', { method: 'GET' }).catch(() => undefined);
+    if (this.warmupOnStart) {
+      fetch('/api/stt-file', { method: 'GET' }).catch(() => undefined);
+    }
 
     const postSpeechSilenceMs =
       options.silenceTimeoutMs ?? (options.keepListening ? 2500 : 1600);
@@ -143,7 +156,7 @@ export class WisprFlowSttProvider implements SttProvider {
                 audio: recordedBlob,
                 lang: options.lang,
                 dictionaryContext,
-                require16kHzWav: true,
+                require16kHzWav: this.require16kHzWav,
               });
               const transcript = res.transcript.trim();
               if (!settled) {
@@ -160,7 +173,7 @@ export class WisprFlowSttProvider implements SttProvider {
             } catch (err) {
               if (!settled) {
                 settled = true;
-                const msg = err instanceof Error ? err.message : 'Wispr Flow transcription failed';
+                const msg = err instanceof Error ? err.message : 'Cloud STT transcription failed';
                 reject(new SttError('network', msg));
               }
             }
@@ -254,7 +267,7 @@ export class WisprFlowSttProvider implements SttProvider {
       audio: file,
       lang,
       dictionaryContext,
-      require16kHzWav: true,
+      require16kHzWav: this.require16kHzWav,
     });
     const transcript = res.transcript.trim();
     return {

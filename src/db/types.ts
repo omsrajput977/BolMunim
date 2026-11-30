@@ -86,7 +86,7 @@ export interface ShopSettings {
   reminderQuietHours: { from: string; to: string };
   maxRemindersPerWeek: number;
   voiceRate: number;
-  voiceSttEngine?: 'auto' | 'browser' | 'wisprflow';
+  voiceSttEngine?: 'auto' | 'cloud' | 'browser' | 'sarvam' | 'wisprflow';
   targetMarginPct: number;
   nativeDigits?: boolean;
   cloudSyncConsent?: boolean;
