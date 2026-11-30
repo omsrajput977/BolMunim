@@ -194,6 +194,9 @@ export async function POST(req: NextRequest) {
         language_code?: string | null;
         language_probability?: number | null;
       };
+      if (process.env.NODE_ENV === 'development') {
+        console.info('[voice] sarvam', mode, lang, JSON.stringify(json.transcript ?? ''));
+      }
       return NextResponse.json({
         ok: true,
         data: {

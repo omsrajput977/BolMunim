@@ -33,6 +33,11 @@ export async function POST(req: NextRequest) {
   const provider = new ServerLlmProvider();
   const result = await provider.parse(parsed.data);
 
+  if (process.env.NODE_ENV === 'development') {
+    const first = result.intents[0];
+    console.info('[voice] parse', JSON.stringify(parsed.data.transcript), '=>', first?.type, JSON.stringify(first?.slots ?? {}));
+  }
+
   return NextResponse.json({
     ok: true,
     data: {

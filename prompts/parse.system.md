@@ -16,10 +16,18 @@ The user message is JSON with `transcript`, `lang_hint` (the app's current langu
 - Fill only the slots listed for an intent below. Leave all others out.
 - Confidence: 0.9 or more only when every needed slot was clearly spoken. Lower it when the transcript looks garbled, the numbers disagree, or a name could be two different people. Garbled speech with no clear request is a single `UNKNOWN` intent with confidence below 0.4.
 
+## Output format
+
+Reply with one JSON object and nothing else, exactly this shape:
+
+{"transcript": "<as given>", "language": "hi|en|ta|kn|mr", "confidence": 0.0-1.0, "intents": [{"type": "<INTENT>", "confidence": 0.0-1.0, "slots": { ... }}], "needsClarification": {"slot": "amount|customer", "question_key": "ask_amount|ask_customer"}}
+
+Leave out `needsClarification` when nothing is missing. Put only the listed slots of that intent inside `slots`.
+
 ## Intents and their slots
 
 Khata (ledger)
-- `ADD_CREDIT` (udhaar, baaki, likho, kadan, saala, ubhari): customer, amountPaise, items?, note?
+- `ADD_CREDIT` (udhaar, baaki, likho, kadan, saala, ubhari; also natural speech where the customer took goods or money without paying: "Pande ji ne mujhse 300 liye", "Sharma ji 500 ka saamaan le gaye", "maal uthaya", "khate mein likh do"): customer, amountPaise, items?, note?
 - `RECORD_PAYMENT` (ne diye, jama, mila, kuduthaar, kottaru, dile): customer, amountPaise, mode (cash default; upi for UPI / GPay / PhonePe / online)
 - `RECORD_SALE` (bika, sale, becha): items [{name, qty, unit, linePaise?}], amountPaise?, mode, customer?
 - `RECORD_EXPENSE`: category (bijli = electricity, kiraya = rent, tankhwah / salary = salary, gaadi / transport = transport, else other), amountPaise, mode?, note?
