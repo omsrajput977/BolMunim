@@ -24,7 +24,8 @@ import {
 } from '@/dialogue/stateMachine';
 import { reverseLedgerGroup } from '@/db/outbox';
 import { SttError, WebSpeechSttProvider } from '@/voice/webSpeechStt';
-import { WebSpeechTtsProvider, playSuccessChime } from '@/voice/webSpeechTts';
+import { playSuccessChime } from '@/voice/webSpeechTts';
+import { CloudTtsProvider } from '@/voice/cloudTts';
 import type { SttProvider, SttResult } from '@/voice/types';
 import { clearLocalInboxQueue, createInboxStore } from '@/db/inboxStore';
 import { getOrCreateInboxKey, runSyncCycle } from '@/db/sync';
@@ -86,11 +87,12 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
   const [debugOpen, setDebugOpenState] = useState(false);
 
   const sttRef = useRef<SttProvider | null>(null);
-  const ttsRef = useRef<WebSpeechTtsProvider | null>(null);
+  const ttsRef = useRef<CloudTtsProvider | null>(null);
   const healthSttRef = useRef<{ sttFile: boolean; sttFileProvider: string | null }>({
     sttFile: false,
     sttFileProvider: null,
   });
+  const healthPromiseRef = useRef<Promise<void> | null>(null);
   const recentSaveRef = useRef<RecentSaveTracker | null>(null);
   const awaitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const undoTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -133,8 +135,8 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     sttRef.current = new WebSpeechSttProvider();
-    ttsRef.current = new WebSpeechTtsProvider();
-    fetch('/api/health')
+    ttsRef.current = new CloudTtsProvider();
+    healthPromiseRef.current = fetch('/api/health')
       .then((r) => r.json())
       .then((json) => {
         if (json?.ok && json.data) {
@@ -142,6 +144,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
             sttFile: Boolean(json.data.sttFile),
             sttFileProvider: json.data.sttFileProvider ?? null,
           };
+          ttsRef.current?.setCloudEnabled(Boolean(json.data.tts));
         }
       })
       .catch(() => undefined);
@@ -169,6 +172,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      ttsRef.current?.stop();
       if (awaitTimeoutRef.current) clearTimeout(awaitTimeoutRef.current);
       if (undoTimeoutRef.current) clearTimeout(undoTimeoutRef.current);
     };
@@ -255,6 +259,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
   const speakText = useCallback(
     async (text: string, overrideLang?: Lang) => {
       if (!text.trim() || !ttsRef.current) return;
+      ttsRef.current.unlock();
       const meta = await getActiveShopMeta();
       await ttsRef.current.speak(text, {
         lang: overrideLang ?? meta.lang,
@@ -352,6 +357,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       const cleaned = transcript.trim();
       if (!cleaned) return;
 
+      ttsRef.current?.unlock();
       editingPausedRef.current = false;
       clearAwaitTimer();
       setLastTranscript(cleaned);
@@ -406,6 +412,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
 
   const confirmCurrent = useCallback(
     async (overrideAmountPaise?: number) => {
+      ttsRef.current?.unlock();
       editingPausedRef.current = false;
       clearAwaitTimer();
       setVoiceErrorDetail(null);
@@ -450,6 +457,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const cancelCurrent = useCallback(async () => {
+    ttsRef.current?.unlock();
     editingPausedRef.current = false;
     clearAwaitTimer();
     const meta = await getActiveShopMeta();
@@ -465,6 +473,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
 
   const pickDisambiguation = useCallback(
     async (opt: DisambiguateOption) => {
+      ttsRef.current?.unlock();
       editingPausedRef.current = false;
       clearAwaitTimer();
       setVoiceErrorDetail(null);
@@ -482,6 +491,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const triggerUndo = useCallback(async () => {
+    ttsRef.current?.unlock();
     clearUndoTimer();
     const groupId = snapshotRef.current.lastSavedGroupId;
     if (!groupId) return;
@@ -549,8 +559,9 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
 
   const startListening = useCallback(
     async (keepListening = false) => {
-      // Barge-in: immediately stop speaking if owner taps mic
+      // Barge-in: immediately stop speaking and unlock audio on user tap
       ttsRef.current?.stop();
+      ttsRef.current?.unlock();
       clearAwaitTimer();
       setVoiceErrorDetail(null);
 
@@ -562,6 +573,9 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       }
 
       const engine = meta.voiceSttEngine ?? 'auto';
+      if (engine === 'auto' && healthPromiseRef.current) {
+        await healthPromiseRef.current;
+      }
       const serverProvider = healthSttRef.current.sttFileProvider;
       const useCloudStt =
         engine === 'cloud' ||
@@ -651,7 +665,10 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
                     : 'generic';
         if (errorKey === 'generic') console.warn('Speech recognition error', code);
         const detail =
-          code === 'network' && err instanceof Error && err.message.includes('STT_FILE_API_KEY')
+          (code === 'stt-service' ||
+            (code === 'network' && err instanceof Error && err.message.includes('STT_FILE_API_KEY'))) &&
+          err instanceof Error &&
+          err.message
             ? err.message
             : code === 'network' && sttRef.current?.name === 'web-speech' && !isGoogleChrome()
               ? // Chromium, Brave, Edge-on-Linux etc. expose the API but have no speech service.
@@ -669,6 +686,9 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
             showQuickEntry: nextErr >= 2 ? true : prev.showQuickEntry,
           };
         });
+        if (code !== 'not-allowed' && code !== 'service-not-allowed') {
+          void speakText(msg, meta.lang);
+        }
       }
     },
     [
