@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest';
+import { parseWithRules } from '@/nlu/ruleParser';
+import type { Lang } from '@/db/types';
+
+/**
+ * What browsers actually hand us. Chrome's hi-IN / mr-IN recogniser returns
+ * Devanagari (not the Hinglish the golden set uses) and en-IN returns plain
+ * English, so every command must be understood in those spoken forms too, or
+ * the owner says one thing and BolMunim does another.
+ */
+type Case = {
+  say: string;
+  lang?: Lang;
+  intent: string;
+  slots?: Record<string, unknown>;
+};
+
+const CASES: Case[] = [
+  // Khata — Devanagari (Chrome hi-IN)
+  { say: 'शर्मा जी के 350 उधार लिखो', intent: 'ADD_CREDIT', slots: { customer: 'Sharma ji', amountPaise: 35000 } },
+  { say: 'रमेश के 200 उधार लिखो', intent: 'ADD_CREDIT', slots: { amountPaise: 20000 } },
+  { say: 'रमेश को 200 रुपए उधार दिए', intent: 'ADD_CREDIT', slots: { amountPaise: 20000 } },
+  { say: 'शर्मा जी ने 200 दिए', intent: 'RECORD_PAYMENT', slots: { customer: 'Sharma ji', amountPaise: 20000 } },
+  { say: 'वर्मा जी ने 150 यूपीआई से भेजे', intent: 'RECORD_PAYMENT', slots: { amountPaise: 15000, mode: 'upi' } },
+  { say: 'शर्मा जी ने ₹200 दिए', intent: 'RECORD_PAYMENT', slots: { amountPaise: 20000 } },
+  { say: 'आज 12 पैकेट मैगी बिका 168 कैश', intent: 'RECORD_SALE', slots: { amountPaise: 16800 } },
+  { say: 'बिजली बिल 1800 दिया', intent: 'RECORD_EXPENSE', slots: { amountPaise: 180000 } },
+  { say: 'घर के लिए 500 निकाले', intent: 'PERSONAL_WITHDRAWAL', slots: { amountPaise: 50000 } },
+  { say: 'शर्मा जी का कितना बाकी है', intent: 'QUERY_BALANCE' },
+  { say: 'किसका कितना बाकी है', intent: 'QUERY_PENDING' },
+  { say: 'राजू को 500 एडवांस दिया', intent: 'HELPER_EVENT', slots: { amountPaise: 50000 } },
+  // Confirmations
+  { say: 'हाँ', intent: 'CONFIRM_YES' },
+  { say: 'हां', intent: 'CONFIRM_YES' },
+  { say: 'हां जी', intent: 'CONFIRM_YES' },
+  { say: 'ठीक है', intent: 'CONFIRM_YES' },
+  { say: 'सही है', intent: 'CONFIRM_YES' },
+  { say: 'नहीं', intent: 'CONFIRM_NO' },
+  { say: 'नहीं 300', intent: 'CONFIRM_NO', slots: { amendmentAmountPaise: 30000 } },
+  { say: 'कैंसिल करो', intent: 'CANCEL' },
+  { say: 'पिछली एंट्री गलत है', intent: 'UNDO' },
+  // Vasooli
+  { say: '7 दिन से ज्यादा बाकी वालों को याद दिलाओ', intent: 'SEND_REMINDERS', slots: { minDays: 7 } },
+  { say: 'सबको याद दिलाओ', intent: 'SEND_REMINDERS' },
+  { say: 'वर्मा जी ने कहा शुक्रवार को देंगे', intent: 'PROMISE_TO_PAY' },
+  { say: 'शर्मा जी की लिमिट 1000 रखो', intent: 'SET_CREDIT_LIMIT', slots: { amountPaise: 100000 } },
+  { say: 'गुप्ता जी का 300 राइट ऑफ करो', intent: 'WRITE_OFF', slots: { amountPaise: 30000 } },
+  { say: 'वर्मा जी को रिमाइंडर मत भेजो', intent: 'OPT_OUT_REMINDERS' },
+  // Stock & orders
+  { say: 'मैगी खत्म', intent: 'MARK_LOW_STOCK' },
+  { say: 'मैगी खत्म हो गई', intent: 'MARK_LOW_STOCK' },
+  { say: 'आटा कम है रमेश को 5 बोरी का ऑर्डर भेजो', intent: 'CREATE_SUPPLIER_ORDER' },
+  { say: 'ऑर्डर आ गया 4 बोरी आटा', intent: 'RECEIVE_DELIVERY' },
+  { say: 'गुप्ता जी का ऑर्डर 2 किलो चावल', intent: 'CREATE_ORDER' },
+  { say: 'आटा का स्टॉक 12 किलो है', intent: 'SET_STOCK' },
+  { say: 'दही की एक्सपायरी 28 तारीख', intent: 'SET_EXPIRY' },
+  // Hisaab
+  { say: 'आज का प्रॉफिट कितना', intent: 'QUERY_PROFIT' },
+  { say: 'आज का मुनाफा कितना हुआ', intent: 'QUERY_PROFIT' },
+  { say: 'आज का हिसाब शुरू', intent: 'DAY_BRIEFING' },
+  { say: 'दिन का हिसाब बंद करो कैश 4200 यूपीआई 6100', intent: 'DAY_CLOSE', slots: { cashCountedPaise: 420000 } },
+  { say: 'इस हफ्ते सबसे ज्यादा क्या बिका', intent: 'QUERY_TOP_ITEMS' },
+  // Marathi (Chrome mr-IN, Devanagari)
+  { say: 'पाटील यांचे 200 उधार लिहा', lang: 'mr', intent: 'ADD_CREDIT', slots: { amountPaise: 20000 } },
+  { say: 'पाटील यांनी 200 दिले', lang: 'mr', intent: 'RECORD_PAYMENT', slots: { amountPaise: 20000 } },
+  { say: 'हो', lang: 'mr', intent: 'CONFIRM_YES' },
+  { say: 'नाही', lang: 'mr', intent: 'CONFIRM_NO' },
+  // English (Chrome en-IN)
+  { say: 'Ramesh, 200 rupees credit', lang: 'en', intent: 'ADD_CREDIT', slots: { amountPaise: 20000 } },
+  { say: 'Add 350 credit for Sharma ji', lang: 'en', intent: 'ADD_CREDIT', slots: { amountPaise: 35000 } },
+  { say: 'Sharma ji paid 200', lang: 'en', intent: 'RECORD_PAYMENT', slots: { amountPaise: 20000 } },
+  { say: 'Verma ji paid 150 by UPI', lang: 'en', intent: 'RECORD_PAYMENT', slots: { amountPaise: 15000, mode: 'upi' } },
+  { say: 'How much does Sharma ji owe', lang: 'en', intent: 'QUERY_BALANCE' },
+  { say: 'Who owes how much', lang: 'en', intent: 'QUERY_PENDING' },
+  { say: 'Maggi is out of stock', lang: 'en', intent: 'MARK_LOW_STOCK' },
+  { say: "What is today's profit", lang: 'en', intent: 'QUERY_PROFIT' },
+  { say: 'Send reminders to everyone', lang: 'en', intent: 'SEND_REMINDERS' },
+  { say: 'Electricity bill 1800 paid', lang: 'en', intent: 'RECORD_EXPENSE', slots: { amountPaise: 180000 } },
+  { say: 'yes', lang: 'en', intent: 'CONFIRM_YES' },
+  { say: 'no', lang: 'en', intent: 'CONFIRM_NO' },
+];
+
+describe('spoken forms from real browser recognisers', () => {
+  for (const c of CASES) {
+    it(`${c.lang ?? 'hi'}: "${c.say}" -> ${c.intent}`, () => {
+      const res = parseWithRules(c.say, c.lang ?? 'hi');
+      const first = res.intents[0];
+      expect(first.type, `normalised wrongly for "${c.say}"`).toBe(c.intent);
+      for (const [k, v] of Object.entries(c.slots ?? {})) {
+        expect(first.slots[k], `slot ${k}`).toEqual(v);
+      }
+    });
+  }
+});

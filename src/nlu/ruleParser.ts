@@ -341,7 +341,7 @@ function parseSingleClause(
 
   // 1. Short confirmation / control utterances
   if (
-    /^(haan|ha|han|yes|yes please|haan ji|han ji|ji haan|ji han|sahi|sahi hai|bilkul sahi|theek hai|thik hai|ok|okay|bilkul|kar do|kar dijiye|likh do|likh dijiye|haan likh do)$/.test(
+    /^(haan|ha|han|yes|yes please|haan ji|han ji|ji haan|ji han|sahi|sahi hai|bilkul sahi|theek hai|thik hai|ok|okay|bilkul|kar do|kar dijiye|likh do|likh dijiye|haan likh do|ho|hoy|ho ji|chalega)$/.test(
       norm
     )
   ) {
@@ -847,7 +847,7 @@ function parseSingleClause(
   }
 
   // Queries: pending list, vasooli summary, balance
-  if (/\b(kiska kitna baaki|kisko kitna baaki|vasooli ka haal)\b/.test(norm)) {
+  if (/\b(kiska kitna baa?ki|kisko kitna baa?ki|kiske kitne baa?ki|vasooli ka haal)\b/.test(norm)) {
     return {
       type: 'QUERY_PENDING',
       confidence: 0.95,
@@ -855,7 +855,7 @@ function parseSingleClause(
     };
   }
 
-  if (/\b(kitna baaki|kitna dena hai|ka balance|ka hisaab)\b/.test(norm)) {
+  if (/\b(kitna baa?ki|kitne baa?ki|kitna dena hai|kitna lena hai|ka balance|ka hisaab)\b/.test(norm)) {
     const entityName = extractCustomerPrefix(norm);
     // Check if Raju / helper hisaab
     if (

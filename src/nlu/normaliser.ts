@@ -277,7 +277,153 @@ const DEVANAGARI_LOANWORDS: [string, string][] = [
   ['किराया', 'kiraya'],
   ['सैलरी', 'salary'],
   ['ट्रांसपोर्ट', 'transport'],
+  ['राइट ऑफ', 'write off'],
+  ['राइट-ऑफ', 'write off'],
+  ['एडवांस', 'advance'],
+  ['एडवान्स', 'advance'],
+  ['एंट्री', 'entry'],
+  ['ऐंट्री', 'entry'],
+  ['पेमेंट', 'payment'],
+  ['क्रेडिट', 'credit'],
+  ['कैंसल', 'cancel'],
+  ['रिपीट', 'repeat'],
+  ['समरी', 'summary'],
+  ['हिसाब', 'hisaab'],
+  ['याद', 'yaad'],
+  ['ज़्यादा', 'zyada'],
+  ['ज्यादा', 'zyada'],
+  ['नहीं', 'nahi'],
+  ['नही', 'nahi'],
+  ['नाही', 'nahi'],
+  ['हफ़्ते', 'hafte'],
+  ['हफ्ते', 'hafte'],
+  ['हफ़्ता', 'hafta'],
+  ['हफ्ता', 'hafta'],
+  ['मुनाफ़ा', 'munafa'],
+  ['मुनाफा', 'munafa'],
+  ['ख़त्म', 'khatam'],
+  ['खत्म', 'khatam'],
+  ['ख़तम', 'khatam'],
+  ['खतम', 'khatam'],
 ];
+
+/**
+ * Chrome's hi-IN / mr-IN recognisers return Devanagari, and letter-by-letter
+ * transliteration spells words differently from the Hinglish the rules use
+ * ("दिए" -> "die", "कितना" -> "kitana"). These map the transliterated forms
+ * (and common Marathi verbs) to the canonical rule tokens.
+ */
+const SPOKEN_WORD_CANON: Record<string, string> = {
+  die: 'diye',
+  diyee: 'diye',
+  diyae: 'diye',
+  lie: 'liye',
+  liyee: 'liye',
+  gae: 'gaye',
+  gai: 'gayi',
+  kitana: 'kitna',
+  kitane: 'kitne',
+  kitani: 'kitni',
+  kisaka: 'kiska',
+  kisako: 'kisko',
+  kisake: 'kiske',
+  sabako: 'sabko',
+  sabase: 'sabse',
+  jyada: 'zyada',
+  jyaada: 'zyada',
+  jada: 'zyada',
+  haphte: 'hafte',
+  haphta: 'hafta',
+  munapha: 'munafa',
+  nahin: 'nahi',
+  naheen: 'nahi',
+  nahee: 'nahi',
+  yad: 'yaad',
+  hisab: 'hisaab',
+  dilao: 'dilao',
+  valon: 'walon',
+  vale: 'wale',
+  vala: 'wala',
+  vali: 'wali',
+  pichhali: 'pichli',
+  pichhli: 'pichli',
+  entri: 'entry',
+  huaa: 'hua',
+  hue: 'hue',
+  galti: 'galat',
+  mila: 'mila',
+  bheji: 'bheje',
+  // Marathi (mr-IN) verbs and particles -> Hindi rule tokens
+  dile: 'diye',
+  dila: 'diya',
+  dilet: 'diye',
+  pathavle: 'bheje',
+  yanni: 'ne',
+  yanne: 'ne',
+  yanche: 'ke',
+  yancha: 'ka',
+  yanchi: 'ki',
+  liha: 'likho',
+  lihun: 'likh',
+  kiti: 'kitna',
+  ahe: 'hai',
+  aahe: 'hai',
+  sampla: 'khatam',
+  sampale: 'khatam',
+  sample: 'khatam',
+  udhari: 'udhaar',
+};
+
+function canonicalizeSpokenWords(text: string): string {
+  return text
+    .split(' ')
+    .map((w) => SPOKEN_WORD_CANON[w] ?? w)
+    .join(' ');
+}
+
+/**
+ * Chrome's en-IN recogniser returns English sentences; rewrite the common
+ * shop phrasings into the Hinglish shapes the rule parser understands.
+ * Runs after number words are turned into digits.
+ */
+const ENGLISH_REWRITES: [RegExp, string][] = [
+  [/^(?:yes|yeah|yep|correct|right|that s right|ok(?:ay)?|sure|confirm|save it)(?: please)?$/, 'haan'],
+  [/^(?:no|nope|wrong|not correct)$/, 'nahi'],
+  [/^(?:no|wrong|not)\s+(?:it s\s+|its\s+|make it\s+)?(\d+(?:\.\d+)?)(?:\s*(?:rupees|rs))?$/, 'nahi $1'],
+  [/^(?:undo|undo (?:that|it|the last entry)|remove the last entry|last entry (?:is )?wrong)$/, 'undo'],
+  [/^(?:cancel|stop|leave it|never mind)$/, 'cancel'],
+  [/\b(?:who owes (?:me )?(?:how much|money|what)|(?:show )?(?:all )?pending (?:dues|list|payments)|who has to pay)\b/, 'kiska kitna baaki'],
+  [/^(?:how much (?:does|do|did)\s+)(.+?)\s+(?:owe|have to pay|need to pay)(?: me)?$/, '$1 ka kitna baaki'],
+  [/^(?:what is|what s|whats|show)\s+(.+?)(?: s|'s)? (?:balance|dues|due)$/, '$1 ka kitna baaki'],
+  [/^(.+?)(?: s|'s) balance$/, '$1 ka kitna baaki'],
+  [/^(?:send )?remind(?:ers?)?(?: to)? (?:everyone|everybody|all|all customers)$/, 'sabko yaad dilao'],
+  [/^remind (?:everyone|all) (?:who|with) .*?(\d+) days?.*$/, '$1 din se zyada baaki walon ko yaad dilao'],
+  [/^(?:send (?:a )?reminder to|remind)\s+(.+)$/, '$1 ko yaad dilao'],
+  // Credit: "add 350 credit for X", "give X 200 on credit", "X 200 rupees credit"
+  [/^(?:add|write|note|put|record)?\s*(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupees|rs)?\s+(?:on\s+)?credit\s+(?:for|to|in)\s+(.+)$/, '$2 ke $1 udhaar'],
+  [/^(?:gave|give)\s+(.+?)\s+(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupees|rs)?\s+(?:on\s+)?(?:credit|udhaar)$/, '$1 ke $2 udhaar'],
+  [/^(.+?)(?<!\b(?:ke|ka|ki|ko|ne))\s+(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupees|rs)?\s+(?:on\s+)?(?:credit|udhaar)$/, '$1 ke $2 udhaar'],
+  [/^(?:credit|udhaar)\s+(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupees|rs)?\s+(?:for|to)\s+(.+)$/, '$2 ke $1 udhaar'],
+  // Payments: "received 200 from X", "X gave 200"
+  [/^(?:received|got|collected)\s+(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupees|rs)?\s+from\s+(.+?)(\s+(?:by|on|via|through)\s+(?:upi|cash|gpay|phonepe|paytm))?$/, '$2 ne $1 diye$3'],
+  [/^(.+?)\s+(?:gave|paid back|returned)\s+(.+)$/, '$1 ne $2 diye'],
+  [/\b(?:by|on|via|through)\s+(upi|cash|gpay|phonepe|paytm)\b/, '$1'],
+  // Stock
+  [/^(.+?)\s+(?:is |has )?(?:finished|over|sold out|run out|ran out)$/, '$1 khatam'],
+  // Hisaab
+  [/\b(?:today s|todays|today's) (?:profit|earnings)\b/, 'aaj ka profit'],
+  [/\b(?:what sold (?:the )?most|best selling|top selling)\b/, 'sabse zyada kya bika'],
+  [/\b(?:close (?:the )?day|day end|end of day)\b/, 'din ka hisaab band karo'],
+  [/\b(?:start (?:the )?day|good morning|morning briefing)\b/, 'aaj ka hisaab shuru'],
+];
+
+function rewriteEnglishPhrases(text: string): string {
+  let out = text.replace(/\b(?:the|a|an|please|rupees only)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  for (const [re, to] of ENGLISH_REWRITES) {
+    out = out.replace(re, to);
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -322,7 +468,10 @@ export function normalizeUtterance(transcript: string): NormalizedUtterance {
   // Separate fused honorifics like "sharmaji" -> "sharma ji"
   text = text.replace(/([a-z]{3,})ji\b/g, '$1 ji');
 
+  text = canonicalizeSpokenWords(text);
   text = replaceSpokenNumbers(text);
+  text = text.replace(/\s+/g, ' ').trim();
+  text = rewriteEnglishPhrases(text);
   text = text.replace(/\s+/g, ' ').trim();
 
   return {
