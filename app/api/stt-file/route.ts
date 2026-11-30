@@ -187,7 +187,16 @@ export async function POST(req: NextRequest) {
       if (!res.ok) {
         const detail = (await res.text().catch(() => '')).slice(0, 300);
         console.warn('Sarvam STT rejected audio', res.status, audio.type, audio.size, detail);
-        throw new Error(`Sarvam STT HTTP ${res.status}`);
+        let errMessage: string | undefined;
+        try {
+          const parsedErr = JSON.parse(detail) as { error?: { message?: string } };
+          errMessage = parsedErr?.error?.message;
+        } catch {
+          // non-JSON body
+        }
+        throw new Error(
+          errMessage ? `Sarvam STT HTTP ${res.status}: ${errMessage}` : `Sarvam STT HTTP ${res.status}`
+        );
       }
       const json = (await res.json()) as {
         transcript?: string;

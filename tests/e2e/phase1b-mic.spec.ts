@@ -4,6 +4,24 @@ type Segment = { at: number; alts: string[] };
 
 /** Fake Chrome recogniser that emits final segments on a timeline. */
 async function mockRecognizer(page: Page, segments: Segment[]) {
+  // Keep Auto STT on Browser mic so MockSpeechRecognition runs even when .env configures Sarvam.
+  await page.route('**/api/health', (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        data: {
+          llm: false,
+          sttFile: false,
+          tts: false,
+          supabase: false,
+          llmProvider: null,
+          sttFileProvider: null,
+          ttsProvider: null,
+          timestamp: '2026-11-30T00:00:00.000Z',
+        },
+      },
+    })
+  );
   await page.addInitScript((segs: Segment[]) => {
     class MockSpeechRecognition {
       lang = 'hi-IN';

@@ -13,6 +13,12 @@ import { isValidVaultKey, restoreErrorKey, restoreFromVault } from '@/db/sync';
 import { ulid } from 'ulid';
 import { VoiceProvider, useVoice } from './VoiceContext';
 import { VoiceOverlays } from './VoiceOverlays';
+import {
+  clearTourDismissedLocally,
+  dismissWelcomeTour,
+  isTourDismissedLocally,
+  startWelcomeTour,
+} from './tourState';
 
 import {
   BagOrderIcon,
@@ -74,6 +80,13 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   const [restoreMsg, setRestoreMsg] = useState<string | null>(null);
 
   const tourPending = useLiveQuery(() => db.appMeta.get('tourPending'), [], undefined);
+  const [tourHidden, setTourHidden] = useState(false);
+
+  useEffect(() => {
+    if (tourPending?.value === true && !isTourDismissedLocally()) {
+      setTourHidden(false);
+    }
+  }, [tourPending?.value]);
 
   const shopPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const micPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -151,7 +164,8 @@ function ShellInner({ children }: { children: React.ReactNode }) {
           ]);
         });
       }
-      await db.appMeta.put({ key: 'tourPending', value: true });
+      await startWelcomeTour(db);
+      setTourHidden(false);
     } finally {
       setSeeding(false);
     }
@@ -389,7 +403,8 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     SUPPORTED_LANGS.find((l) => l.code === lang)?.nativeName ?? 'हिन्दी';
 
   const finishTour = () => {
-    void db.appMeta.put({ key: 'tourPending', value: false });
+    setTourHidden(true);
+    dismissWelcomeTour(db);
   };
 
   return (
@@ -498,6 +513,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
             data-testid="sample-start-own-btn"
             onClick={async () => {
               if (!window.confirm(t(lang, 'shell.sample_confirm'))) return;
+              clearTourDismissedLocally();
               await clearAllDatabaseData(db);
               window.location.href = '/';
             }}
@@ -512,7 +528,9 @@ function ShellInner({ children }: { children: React.ReactNode }) {
 
       <VoiceOverlays lang={lang} />
 
-      {tourPending?.value === true && <WelcomeTour lang={lang} onDone={finishTour} />}
+      {tourPending?.value === true && !tourHidden && !isTourDismissedLocally() && (
+        <WelcomeTour lang={lang} onDone={finishTour} />
+      )}
 
       {/* Fade so list content does not collide with the mic and tab bar */}
       <div

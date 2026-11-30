@@ -173,8 +173,9 @@ export class CloudSttProvider implements SttProvider {
             } catch (err) {
               if (!settled) {
                 settled = true;
+                const isTransportError = err instanceof TypeError;
                 const msg = err instanceof Error ? err.message : 'Cloud STT transcription failed';
-                reject(new SttError('network', msg));
+                reject(new SttError(isTransportError ? 'network' : 'stt-service', msg));
               }
             }
           };

@@ -71,8 +71,17 @@ export async function transcribeAudioBlob(
     opts.require16kHzWav ??
     ['wisprflow', 'sarvam'].includes((await getServerSttCapabilities()).sttFileProvider ?? '');
 
+  const mimeLower = (opts.audio.type || '').toLowerCase();
   let payloadBlob = opts.audio;
-  let filename = 'voice.webm';
+  let filename = mimeLower.includes('ogg')
+    ? 'voice.ogg'
+    : mimeLower.includes('mp4') || mimeLower.includes('m4a')
+      ? 'voice.m4a'
+      : mimeLower.includes('mpeg') || mimeLower.includes('mp3')
+        ? 'voice.mp3'
+        : mimeLower.includes('wav')
+          ? 'voice.wav'
+          : 'voice.webm';
 
   if (require16kHzWav) {
     const headerSlice = new Uint8Array(await opts.audio.slice(0, 44).arrayBuffer());

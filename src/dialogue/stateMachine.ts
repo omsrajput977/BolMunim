@@ -27,6 +27,7 @@ import {
   computeTrustScore,
   getCustomerBalancePaise,
   getSupplierPayablePaise,
+  toBaseUnitQty,
 } from '@/domain/ledger';
 import {
   commitWriteOff,
@@ -1088,7 +1089,7 @@ async function prepareIntentForDialogue(
         ? `${rep.grossProfit.unknownCostSalesPct}% sales missing cost.`
         : '';
     const reply = t(lang, 'replies.profit_reply', {
-      period,
+      period: t(lang, `periods.${period}`),
       profit: Math.round(rep.netProfitPaise / 100),
       costNote,
     });
@@ -1138,10 +1139,20 @@ async function prepareIntentForDialogue(
     }
     const period = (intent.slots.period as HisaabPeriod) ?? 'today';
     const rep = computeHisaabReport(entries, items, period, nowDate);
-    const reply = t(lang, 'replies.sales_reply', {
-      period,
-      sales: Math.round(rep.revenuePaise / 100),
-    });
+    const periodLabel = t(lang, `periods.${period}`);
+    const reply = intent.slots.hisaabSummary
+      ? t(lang, 'replies.hisaab_summary_reply', {
+          period: periodLabel,
+          sales: Math.round(rep.revenuePaise / 100),
+          cashUpi: Math.round(rep.cashAndUpiSalesPaise / 100),
+          credit: Math.round(rep.creditGivenPaise / 100),
+          expenses: Math.round(rep.expensesPaise / 100),
+          profit: Math.round(rep.netProfitPaise / 100),
+        })
+      : t(lang, 'replies.sales_reply', {
+          period: periodLabel,
+          sales: Math.round(rep.revenuePaise / 100),
+        });
     return {
       snapshot: {
         ...prev,
@@ -1165,7 +1176,10 @@ async function prepareIntentForDialogue(
         .slice(0, 3)
         .map((it) => `${it.name} (${it.qty})`)
         .join(', ') || '-';
-    const reply = t(lang, 'replies.top_items_reply', { period, items: topStr });
+    const reply = t(lang, 'replies.top_items_reply', {
+      period: t(lang, `periods.${period}`),
+      items: topStr,
+    });
     return {
       snapshot: {
         ...prev,
@@ -1204,7 +1218,7 @@ async function prepareIntentForDialogue(
     const period = (intent.slots.period as HisaabPeriod) ?? 'month';
     const rep = computeHisaabReport(entries, items, period, nowDate);
     const reply = t(lang, 'replies.expenses_reply', {
-      period,
+      period: t(lang, `periods.${period}`),
       amount: Math.round(rep.expensesPaise / 100),
     });
     return {
@@ -1476,6 +1490,13 @@ async function prepareIntentForDialogue(
     resolvedCustomer = res.entity;
   }
 
+  if (!resolvedCustomer && intent.type === 'RECORD_SALE' && typeof intent.slots.customer === 'string' && intent.slots.customer.trim()) {
+    const saleCust = resolveCustomer(intent.slots.customer.trim(), customers);
+    if (saleCust.status === 'matched') {
+      resolvedCustomer = saleCust.entity;
+    }
+  }
+
   // Resolve items for SALE or itemized CREDIT
   const rawItems = (intent.slots.items as { name: string; qty: number; unit: Unit; linePaise?: number }[] | undefined) ?? [];
   if (rawItems.length > 0) {
@@ -1493,7 +1514,7 @@ async function prepareIntentForDialogue(
     }
   }
 
-  // Compute missing amount for sale or order if item selling prices are known
+  // Compute missing amount for sale, itemized credit, or order if item selling prices are known
   let amountPaise = intent.slots.amountPaise as number | undefined;
   if (intent.type === 'CREATE_ORDER') {
     const orderLines =
@@ -1503,14 +1524,14 @@ async function prepareIntentForDialogue(
     amountPaise = priced.totalPaise;
   }
   if (
-    intent.type === 'RECORD_SALE' &&
-    (amountPaise === undefined || amountPaise <= 0) &&
+    (intent.type === 'RECORD_SALE' || intent.type === 'ADD_CREDIT') &&
+    amountPaise === undefined &&
     resolvedLines &&
     resolvedLines.length > 0
   ) {
     const computed = resolvedLines.reduce((acc, l) => {
       if (!l.item.sellingPaise) return acc;
-      const qtyRatio = l.unit === l.item.unit ? l.qty : l.qty;
+      const qtyRatio = toBaseUnitQty(l.qty, l.unit, l.item);
       return acc + Math.round(l.item.sellingPaise * qtyRatio);
     }, 0);
     if (computed > 0) amountPaise = computed;

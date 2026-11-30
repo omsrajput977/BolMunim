@@ -95,6 +95,7 @@
     "helper_hisaab_reply": "{name}: एडवांस {advance}, छुट्टी {absent} दिन, बाकी सैलरी {netSalary} रुपये।",
     "supplier_payable_reply": "{supplier} को {amount} रुपये देने हैं।",
     "weekly_summary_reply": "इस हफ्ते बिक्री {sales}, मुनाफा {profit}, सबसे बड़ा खर्च {expense}, देर से बाकी {overdue}।",
+    "hisaab_summary_reply": "{period} का पूरा हिसाब: कुल बिक्री {sales} रुपये, कैश और यूपीआई {cashUpi} रुपये, उधार {credit} रुपये, खर्च {expenses} रुपये, मुनाफा {profit} रुपये।",
     "cost_question_prompt": "{item} का खरीद रेट क्या है?"
   },
   "reminders": {
@@ -449,6 +450,7 @@
   "settings": {
     "service_ai": "वॉइस AI: {status}",
     "service_audio": "ऑडियो STT: {status}",
+    "service_tts": "आवाज़ जवाब (TTS): {status}",
     "service_cloud": "क्लाउड DB: {status}",
     "status_on": "चालू",
     "status_off": "बंद",
@@ -459,6 +461,8 @@
     "stt_browser": "ब्राउज़र माइक",
     "stt_cloud_missing": "Sarvam वॉइस के लिए .env में STT_FILE_PROVIDER=sarvam और STT_FILE_API_KEY जोड़ें।",
     "voice_speed": "बोलने की रफ़्तार ({rate}x)",
+    "tts_test": "आवाज़ जांचें",
+    "tts_test_sample": "नमस्ते, बोलमुनीम की आवाज़ सही चल रही है।",
     "fast_mode": "तेज़ मोड (₹500 तक)",
     "fast_mode_help": "छोटी रकम और पक्का नाम हो तो बिना पूछे लिखें; 10 सेकंड का Undo रहेगा।",
     "native_digits": "अपनी लिपि के अंक",
@@ -548,5 +552,11 @@
     "low_stock": "आटा: 2 बोरी बची",
     "expiry": "दही 2 दिन में एक्सपायर",
     "private": "सिर्फ़ इस फ़ोन पर"
+  },
+  "periods": {
+    "today": "आज",
+    "yesterday": "कल",
+    "week": "इस हफ्ते",
+    "month": "इस महीने"
   }
 }

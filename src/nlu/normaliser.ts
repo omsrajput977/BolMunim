@@ -305,6 +305,11 @@ const DEVANAGARI_LOANWORDS: [string, string][] = [
   ['हफ्ता', 'hafta'],
   ['मुनाफ़ा', 'munafa'],
   ['मुनाफा', 'munafa'],
+  ['सामान', 'saman'],
+  ['समान', 'saman'],
+  ['लेकर', 'lekar'],
+  ['लेके', 'leke'],
+  ['रुपीज', 'rupaye'],
   ['ख़त्म', 'khatam'],
   ['खत्म', 'khatam'],
   ['ख़तम', 'khatam'],
@@ -344,6 +349,12 @@ const SPOKEN_WORD_CANON: Record<string, string> = {
   nahee: 'nahi',
   yad: 'yaad',
   hisab: 'hisaab',
+  saaman: 'saman',
+  saamaan: 'saman',
+  samaan: 'saman',
+  lege: 'leke',
+  rupee: 'rupaye',
+  udhar: 'udhaar',
   dilao: 'dilao',
   valon: 'walon',
   vale: 'wale',
@@ -515,19 +526,22 @@ export function normalizeUtterance(transcript: string): NormalizedUtterance {
   text = text
     .toLowerCase()
     .replace(/₹/g, ' rs ')
-    .replace(/\b(?:rupae|rupaya)\b/g, 'rupaye')
     .replace(/[।,?!:;()"']/g, ' ')
     .replace(/\.+\s*$/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Separate joined currency like "350rs" or "rs350"
+  // Separate joined currency & unit suffixes like "200rupee", "350rs", "rs350", "2kilo"
   text = text
-    .replace(/(\d+)(rs|rupaye|rupees)/g, '$1 $2')
-    .replace(/\b(rs|rupaye|rupees)(\d+)/g, '$1 $2');
+    .replace(/(\d+(?:\.\d+)?)\s*(rs|rupees|rupaye|rupee|rupay|rupaya|rupiya|rupiye)\b/g, '$1 $2')
+    .replace(/\b(rs|rupees|rupaye|rupee|rupay|rupaya|rupiya|rupiye)(\d+)/g, '$1 $2')
+    .replace(/(\d+(?:\.\d+)?)(kg|kilo|kilos|gm|gms|g|ml|ltr|l|pkt|packet|pcs|pc)\b/g, '$1 $2')
+    .replace(/\b(?:rupee|rupay|rupae|rupaya|rupiya|rupiye)\b/g, 'rupaye');
 
-  // Separate fused honorifics like "sharmaji" -> "sharma ji"
-  text = text.replace(/([a-z]{3,})ji\b/g, '$1 ji');
+  // Separate fused honorifics like "sharmaji" -> "sharma ji" (avoid breaking items like sabji/suji/bhaji)
+  text = text.replace(/([a-z]{3,})(?:ji|jee)\b/g, (full, stem: string) =>
+    /^(?:sab|sub|soo|su|bha|fau|mag)$/i.test(stem) ? full : `${stem} ji`
+  );
 
   text = canonicalizeSpokenWords(text);
   // "do" is also the number two: "udhaar likh do" must not become "likh 2"

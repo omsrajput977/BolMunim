@@ -22,7 +22,7 @@ import {
 
 export default function SettingsPage() {
   const db = getDb();
-  const { setDebugOpen } = useVoice();
+  const { setDebugOpen, speakText } = useVoice();
 
   const shops = useLiveQuery(() => db.shops.toArray(), [], []);
   const profiles = useLiveQuery(() => db.profiles.toArray(), [], []);
@@ -38,15 +38,19 @@ export default function SettingsPage() {
   const [health, setHealth] = useState<{
     llm: boolean;
     sttFile: boolean;
+    tts?: boolean;
     supabase: boolean;
     llmProvider: string | null;
     sttFileProvider: string | null;
+    ttsProvider?: string | null;
   }>({
     llm: false,
     sttFile: false,
+    tts: false,
     supabase: false,
     llmProvider: null,
     sttFileProvider: null,
+    ttsProvider: null,
   });
   const [newHelperName, setNewHelperName] = useState('');
   const [dangerAction, setDangerAction] = useState<'delete' | 'demo' | null>(null);
@@ -239,6 +243,19 @@ export default function SettingsPage() {
           </span>
           <span
             className={`px-2 py-0.5 rounded-bahi border font-bold ${
+              health.tts
+                ? 'bg-emerald-50 border-ok/40 text-ok'
+                : 'bg-white border-rule text-ink/75'
+            }`}
+          >
+            {t(lang, 'settings.service_tts', {
+              status: health.tts
+                ? health.ttsProvider || t(lang, 'settings.status_on')
+                : 'browser',
+            })}
+          </span>
+          <span
+            className={`px-2 py-0.5 rounded-bahi border font-bold ${
               health.supabase
                 ? 'bg-emerald-50 border-ok/40 text-ok'
                 : 'bg-amber-50 border-warn/40 text-warn'
@@ -272,10 +289,20 @@ export default function SettingsPage() {
       </section>
 
       <section className="p-4 rounded-bahi border border-rule bg-white space-y-4">
-        <label className="block">
-          <span className="font-bold block mb-1">
-            {t(lang, 'settings.voice_speed', { rate: shop.settings.voiceRate.toFixed(1) })}
-          </span>
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold">
+              {t(lang, 'settings.voice_speed', { rate: shop.settings.voiceRate.toFixed(1) })}
+            </span>
+            <button
+              type="button"
+              data-testid="settings-tts-test"
+              onClick={() => speakText(t(lang, 'settings.tts_test_sample'), lang)}
+              className="min-h-[36px] px-3 rounded-bahi border border-ink text-xs font-bold bg-paper text-ink"
+            >
+              {t(lang, 'settings.tts_test')}
+            </button>
+          </div>
           <input
             type="range"
             min="0.6"
@@ -285,7 +312,7 @@ export default function SettingsPage() {
             onChange={(e) => updateSettings({ voiceRate: Number(e.target.value) })}
             className="w-full"
           />
-        </label>
+        </div>
 
         <div className="space-y-2 pt-2 border-t border-rule" data-testid="voice-stt-engine-section">
           <div className="font-bold">{t(lang, 'settings.voice_stt_label')}</div>

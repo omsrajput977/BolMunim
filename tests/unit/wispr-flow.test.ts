@@ -4,6 +4,8 @@ import {
   GET as sttFileGet,
   POST as sttFilePost,
 } from '../../app/api/stt-file/route';
+import { POST as ttsPost } from '../../app/api/tts/route';
+import { formatSpeechText } from '@/voice/webSpeechTts';
 import {
   encodePcm16ToWav,
   isWavBuffer,
@@ -20,6 +22,8 @@ describe('Cloud STT voice integration (Sarvam AI & Wispr Flow)', () => {
   const savedKey = process.env.STT_FILE_API_KEY;
   const savedModel = process.env.STT_FILE_MODEL;
   const savedMode = process.env.STT_FILE_MODE;
+  const savedTtsProvider = process.env.TTS_PROVIDER;
+  const savedTtsKey = process.env.TTS_API_KEY;
   let ipSeq = 1;
   const nextIp = () => `10.12.0.${++ipSeq}`;
 
@@ -33,6 +37,10 @@ describe('Cloud STT voice integration (Sarvam AI & Wispr Flow)', () => {
     else process.env.STT_FILE_MODEL = savedModel;
     if (savedMode === undefined) delete process.env.STT_FILE_MODE;
     else process.env.STT_FILE_MODE = savedMode;
+    if (savedTtsProvider === undefined) delete process.env.TTS_PROVIDER;
+    else process.env.TTS_PROVIDER = savedTtsProvider;
+    if (savedTtsKey === undefined) delete process.env.TTS_API_KEY;
+    else process.env.TTS_API_KEY = savedTtsKey;
   });
 
   it('encodes normalized Float32 audio into canonical 16kHz mono 16-bit PCM WAV', () => {
@@ -246,5 +254,67 @@ describe('Cloud STT voice integration (Sarvam AI & Wispr Flow)', () => {
     expect(sentFile.name).toBe('clip.webm');
     // Sarvam refuses audio/webm by MIME; it must go as a type it accepts.
     expect(sentFile.type).toBe('application/octet-stream');
+  });
+
+  it('formats currency cleanly for speech and synthesizes Sarvam Bulbul TTS via /api/tts', async () => {
+    expect(formatSpeechText('लिख लिया। कुल बाकी ₹400।', 'hi')).toBe(
+      'लिख लिया। कुल बाकी 400 रुपये।'
+    );
+    expect(formatSpeechText('Total ₹400.', 'en')).toBe('Total Rs. 400.');
+
+    delete process.env.STT_FILE_KEY;
+    delete process.env.STT_FILE_API_KEY;
+    delete process.env.TTS_API_KEY;
+    const unconfRes = await ttsPost(
+      new NextRequest('http://localhost:3000/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': nextIp() },
+        body: JSON.stringify({ text: 'नमस्ते', lang: 'hi', rate: 0.9 }),
+      })
+    );
+    expect(unconfRes.status).toBe(503);
+
+    process.env.STT_FILE_PROVIDER = 'sarvam';
+    process.env.STT_FILE_API_KEY = 'sarvam-tts-key';
+    let ttsUrl = '';
+    let ttsInit: RequestInit | undefined;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        ttsUrl = typeof input === 'string' ? input : input.toString();
+        ttsInit = init;
+        return new Response(
+          JSON.stringify({ request_id: 'tts-1', audios: ['SUQzmockmp3'] }),
+          { status: 200 }
+        );
+      })
+    );
+
+    const okRes = await ttsPost(
+      new NextRequest('http://localhost:3000/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': nextIp() },
+        body: JSON.stringify({ text: 'Sharma ji के 350 रुपये उधार, सही?', lang: 'hi', rate: 0.9 }),
+      })
+    );
+    const okJson = (await okRes.json()) as {
+      ok: boolean;
+      data?: { audioBase64: string; mimeType: string; provider: string };
+    };
+    expect(okRes.status).toBe(200);
+    expect(okJson.ok).toBe(true);
+    expect(okJson.data).toEqual({
+      audioBase64: 'SUQzmockmp3',
+      mimeType: 'audio/mpeg',
+      provider: 'sarvam',
+    });
+    expect(ttsUrl).toBe('https://api.sarvam.ai/text-to-speech');
+    expect((ttsInit?.headers as Record<string, string>)['api-subscription-key']).toBe(
+      'sarvam-tts-key'
+    );
+    const payload = JSON.parse(String(ttsInit?.body)) as Record<string, unknown>;
+    expect(payload.model).toBe('bulbul:v3');
+    expect(payload.target_language_code).toBe('hi-IN');
+    expect(payload.output_audio_codec).toBe('mp3');
   });
 });

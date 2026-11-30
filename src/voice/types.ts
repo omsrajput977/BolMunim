@@ -40,6 +40,7 @@ export interface TtsOptions {
 export interface TtsProvider {
   readonly name: string;
   isSupported(): boolean;
+  unlock?(): void;
   speak(text: string, options: TtsOptions): Promise<void>;
   stop(): void;
 }

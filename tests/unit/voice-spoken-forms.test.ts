@@ -4,6 +4,14 @@ import type { Customer, Lang } from '@/db/types';
 import { resolveCustomer } from '@/nlu/resolver';
 import { sarvamModeFor } from '@/voice/sarvamMode';
 import { coerceLlmShape, guardLlmResult } from '@/nlu/llmClient';
+import { BolMunimDB } from '@/db/schema';
+import { seedDatabase } from '@/data/seed';
+import {
+  confirmPendingAction,
+  createInitialDialogueSnapshot,
+  processTranscriptTurn,
+} from '@/dialogue/stateMachine';
+import { getCustomerBalancePaise, getStockOnHand } from '@/domain/ledger';
 
 /**
  * What browsers actually hand us. Chrome's hi-IN / mr-IN recogniser returns
@@ -115,6 +123,55 @@ const CASES: Case[] = [
   { say: 'Sharma ji ke khate mein 200 likh do', intent: 'ADD_CREDIT', slots: { customer: 'Sharma ji', amountPaise: 20000 } },
   { say: 'yes', lang: 'en', intent: 'CONFIRM_YES' },
   { say: 'no', lang: 'en', intent: 'CONFIRM_NO' },
+  // Everyday Hinglish shopkeeper phrasings without explicit "udhaar" keyword
+  {
+    say: 'aaj ka total hisab kitna hua?',
+    intent: 'QUERY_SALES',
+    slots: { period: 'today', hisaabSummary: true },
+  },
+  {
+    say: 'Aaj ka hisab batao.',
+    intent: 'QUERY_SALES',
+    slots: { period: 'today', hisaabSummary: true },
+  },
+  {
+    say: 'कल का हिसाब कितना हुआ?',
+    intent: 'QUERY_SALES',
+    slots: { period: 'yesterday', hisaabSummary: true },
+  },
+  {
+    say: 'Sharma ji ka hisaab kitna hai?',
+    intent: 'QUERY_BALANCE',
+    slots: { customer: 'Sharma ji' },
+  },
+  {
+    say: 'sharmaji 400 rupee ka saman leke gayi',
+    intent: 'ADD_CREDIT',
+    slots: { customer: 'Sharma ji', amountPaise: 40000 },
+  },
+  {
+    say: 'शर्मा जी 400 रुपये का सामान लेके गई',
+    intent: 'ADD_CREDIT',
+    slots: { customer: 'Sharma ji', amountPaise: 40000 },
+  },
+  {
+    say: 'sharmaji 2 kilo cheeni, 200rupee ka lege gaye',
+    intent: 'ADD_CREDIT',
+    slots: {
+      customer: 'Sharma ji',
+      amountPaise: 20000,
+      items: [{ name: 'Cheeni', qty: 2, unit: 'kg' }],
+    },
+  },
+  {
+    say: 'sharmaji 2 kilo cheeni 200 cash leke gaye',
+    intent: 'RECORD_SALE',
+    slots: {
+      mode: 'cash',
+      amountPaise: 20000,
+      customer: 'Sharma ji',
+    },
+  },
 ];
 
 describe('spoken forms from real browser recognisers', () => {
@@ -191,5 +248,49 @@ describe('LLM answers are checked before use', () => {
     expect(guarded.intents.map((i) => i.type)).toEqual(['ADD_CREDIT']);
     const items = (guarded.intents[0].slots as { items?: { name: string }[] }).items ?? [];
     expect(items.map((i) => i.name)).toEqual(['Cheeni']);
+  });
+});
+
+describe('everyday Hinglish voice context turns against khata ledger', () => {
+  it('speaks today hisaab summary and posts customer credit + stock deduction', async () => {
+    const db = new BolMunimDB(`test-voice-context-${Date.now()}`);
+    const refDate = new Date('2026-11-29T06:00:00.000Z');
+    await seedDatabase(db, refDate);
+
+    const customers = await db.customers.toArray();
+    const sharma = customers.find((c) => c.name === 'Sharma ji')!;
+    const cheeni = (await db.items.toArray()).find((i) => i.name === 'Cheeni')!;
+    const sharmaBefore = getCustomerBalancePaise(await db.ledgerEntries.toArray(), sharma.id);
+    const cheeniBefore = getStockOnHand(await db.stockMovements.toArray(), cheeni.id);
+
+    const summaryTurn = await processTranscriptTurn(
+      db,
+      createInitialDialogueSnapshot(),
+      'aaj ka total hisab kitna hua?',
+      { nowDate: refDate }
+    );
+    expect(summaryTurn.snapshot.state).toBe('SPEAKING');
+    expect(summaryTurn.speakText).toContain('आज का पूरा हिसाब');
+    expect(summaryTurn.navigateTo).toBe('/hisaab');
+
+    const creditTurn = await processTranscriptTurn(
+      db,
+      createInitialDialogueSnapshot(),
+      'sharmaji 2 kilo cheeni, 200rupee ka lege gaye',
+      { nowDate: refDate }
+    );
+    expect(creditTurn.snapshot.state).toBe('AWAITING_CONFIRM');
+    expect(creditTurn.snapshot.pending?.resolvedCustomer?.name).toBe('Sharma ji');
+    expect(creditTurn.snapshot.pending?.amountPaise).toBe(20000);
+    const saved = await confirmPendingAction(db, creditTurn.snapshot, { nowDate: refDate });
+    expect(saved.didSave).toBe(true);
+    expect(getCustomerBalancePaise(await db.ledgerEntries.toArray(), sharma.id)).toBe(
+      sharmaBefore + 20000
+    );
+    expect(getStockOnHand(await db.stockMovements.toArray(), cheeni.id)).toBe(
+      (cheeniBefore ?? 0) - 2
+    );
+
+    await db.delete();
   });
 });

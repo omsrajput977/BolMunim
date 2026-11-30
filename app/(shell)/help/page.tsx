@@ -5,6 +5,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { getDb } from '@/db/schema';
 import { t } from '@/i18n';
 import { useVoice } from '@/ui/VoiceContext';
+import { startWelcomeTour } from '@/ui/tourState';
 
 const DEMO_GROUPS = [
   {
@@ -65,7 +66,7 @@ export default function HelpPage() {
         <button
           type="button"
           data-testid="help-watch-tour-btn"
-          onClick={() => void db.appMeta.put({ key: 'tourPending', value: true })}
+          onClick={() => void startWelcomeTour(db)}
           className="mt-3 w-full min-h-[52px] rounded-2xl bg-ink text-paper font-bold text-base inline-flex items-center justify-center gap-2 shadow-md"
         >
           <svg viewBox="0 0 24 24" className="w-5 h-5" fill="currentColor" aria-hidden="true">
