@@ -359,7 +359,6 @@ const SPOKEN_WORD_CANON: Record<string, string> = {
   bheji: 'bheje',
   // Marathi (mr-IN) verbs and particles -> Hindi rule tokens
   dile: 'diye',
-  dila: 'diya',
   dilet: 'diye',
   pathavle: 'bheje',
   yanni: 'ne',
@@ -407,10 +406,29 @@ const SPOKEN_WORD_CANON: Record<string, string> = {
   daha: 'das',
 };
 
+// Conversational filler and "from me" words that carry no ledger meaning:
+// "Pande ji ne mujhse 300 liye yaar" -> "pande ji ne 300 liye".
+const FILLER_WORDS = new Set([
+  'yaar', 'yar', 'arre', 'are', 'arey', 'accha', 'achha', 'acha', 'matlab', 'bas', 'toh', 'to',
+  'na', 'hmm', 'umm', 'uh', 'bhai', 'bhaiya', 'boss', 'dekho', 'suno', 'zara', 'jara',
+  'mujhse', 'mujhase', 'mujhe', 'humse', 'humase', 'hamse', 'hamase', 'mere', 'mera', 'meri', 'dukaan', 'dukan', 'shop', 'abhi',
+  'please', 'plz', 'okay', 'so',
+]);
+const FILLER_KEEP_WHOLE = /^(?:na|nahi|haan|ok|okay|to)$/;
+
 function canonicalizeSpokenWords(text: string): string {
-  return text
+  const words = text
     .split(' ')
-    .map((w) => SPOKEN_WORD_CANON[w] ?? w)
+    .map((w) => SPOKEN_WORD_CANON[w] ?? w);
+  // Never strip a one-word reply ("ok", "na") — it is the whole answer.
+  if (words.length === 1 && FILLER_KEEP_WHOLE.test(words[0])) return words[0];
+  return words
+    .filter((w, i, arr) => {
+      if (!FILLER_WORDS.has(w)) return true;
+      // keep "mere se"/"dukaan se" out, but keep "to" inside "to upi" etc. only at edges
+      if (w === 'to' || w === 'na') return !(i === arr.length - 1 || i === 0);
+      return false;
+    })
     .join(' ');
 }
 
@@ -512,6 +530,13 @@ export function normalizeUtterance(transcript: string): NormalizedUtterance {
   text = text.replace(/([a-z]{3,})ji\b/g, '$1 ji');
 
   text = canonicalizeSpokenWords(text);
+  // "do" is also the number two: "udhaar likh do" must not become "likh 2"
+  // (that turned Rs 200 into Rs 2). Fold polite "<verb> do" before numbers.
+  text = text
+    .replace(/\b(likh|kar|bhej|rakh|chhod|jod|bol|sun|daal|dal)\s+do\b/g, '$1o')
+    .replace(/\b(dila|bata|hata|dikha|laga|mita)\s+do\b/g, '$1o')
+    .replace(/\bde\s+do\b/g, 'de dijiye')
+    .replace(/\b(likh|kar|bhej|rakh|de)\s+dijiye\b/g, '$1 dijiye');
   text = replaceSpokenNumbers(text);
   text = text.replace(/\s+/g, ' ').trim();
   text = rewriteEnglishPhrases(text);

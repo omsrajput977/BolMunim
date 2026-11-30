@@ -148,7 +148,7 @@ function titleCaseName(raw: string): string {
 function cleanEntityPhrase(raw: string): string {
   return raw
     .replace(
-      /\b(aaj|kal|parso|rupaye|rupees|rs|cash|upi|se|ke|ka|ki|ko|ne|mein|me|aur|and|total|bika|bike|udhaar|udhar|baaki|baki|likho|likh|diya|diye|di|bheje|bhejo|order|delivery|karni|hai|hain|karo|do)\b/gi,
+      /\b(aaj|kal|parso|rupaye|rupees|rs|cash|upi|se|ke|ka|ki|ko|ne|mein|me|aur|and|total|bika|bike|udhaar|udhar|baaki|baki|likho|likh|diya|diye|di|bheje|bhejo|order|delivery|karni|hai|hain|karo|do|de|dijiye|dedo|le|gaye|gaya|gayi|liye|liya|lie|uthaya|jodo|jod|baad|mein|denge|hua)\b/gi,
       ' '
     )
     .replace(/\s+/g, ' ')
@@ -177,7 +177,7 @@ const KNOWN_UNITS = [
 const CONJUNCTION_WORDS = new Set(['aur', 'and', 'மற்றும்', 'ಮತ್ತು', 'आणि', 'और']);
 const STOP_ITEM_WORDS = new Set([
   'bika', 'bike', 'bikri', 'sale', 'udhaar', 'udhar', 'baaki', 'baki',
-  'likho', 'order', 'bhej', 'bhejo', 'delivery', 'karni', 'hai', 'hain',
+  'likho', 'order', 'bhej', 'bhejo', 'delivery', 'karni', 'hai', 'hain', 'de', 'dijiye', 'le', 'gaye', 'gaya', 'gayi', 'liye', 'liya', 'jodo', 'jod', 'baad', 'denge', 'hua',
   'total', 'cash', 'upi', 'rupaye', 'rupees', 'rs', 'ka', 'ki', 'ke', 'ko',
   'se', 'di', 'diya', 'diye', 'aa', 'gaya', 'gayi', 'pack', 'nikal',
 ]);
@@ -289,6 +289,17 @@ function extractCustomerPrefix(norm: string): string | undefined {
   return titleCaseName(candidate);
 }
 
+/** "Sharma ji 500 ka saamaan le gaye" -> "Sharma ji" (name before the first number). */
+function extractLeadingName(norm: string): string | undefined {
+  const m = norm.match(/^([a-z][a-z\s.]{1,40}?)\s+(?:rs\s+)?\d/);
+  if (!m) return undefined;
+  const candidate = m[1].replace(/\b(aaj|kal|abhi|ek)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!candidate || /^(kiska|kisko|kis|kaun|kya|kitna|din|aaj|ghar|is|sabse|maine|humne|hum|main)$/.test(candidate)) {
+    return undefined;
+  }
+  return titleCaseName(candidate);
+}
+
 function extractAmountRupees(norm: string, excludeValues: number[] = []): number | undefined {
   // Prefer explicit currency-labeled number or "total <num>"
   const totalMatch = norm.match(/\btotal\s+(\d+(?:\.\d+)?)\b/);
@@ -341,7 +352,7 @@ function parseSingleClause(
 
   // 1. Short confirmation / control utterances
   if (
-    /^(haan|ha|han|yes|yes please|haan ji|han ji|ji haan|ji han|sahi|sahi hai|bilkul sahi|theek hai|thik hai|ok|okay|bilkul|kar do|kar dijiye|likh do|likh dijiye|haan likh do|ho|hoy|ho ji|chalega)$/.test(
+    /^(haan|ha|han|yes|yes please|haan ji|han ji|ji haan|ji han|sahi|sahi hai|bilkul sahi|theek hai|thik hai|ok|okay|bilkul|kar do|karo|haan karo|kar dijiye|likh do|likho|likh dijiye|haan likh do|haan likho|haan ji likho|ho|hoy|ho ji|chalega|save karo|save)$/.test(
       norm
     )
   ) {
@@ -794,8 +805,8 @@ function parseSingleClause(
 
   // 8. Bol-Khata intents
   // Helper events
-  if (/\badvance\b/.test(norm) && /\b(diya|diye|liya)\b/.test(norm)) {
-    const koMatch = norm.match(/^([a-z\s]+?)\s+ko\b/);
+  if (/\badvance\b/.test(norm) && /\b(diya|diye|liya|liye)\b/.test(norm)) {
+    const koMatch = norm.match(/^([a-z\s]+?)\s+(?:ko|ne)\b/);
     const amt = extractAmountRupees(norm);
     return {
       type: 'HELPER_EVENT',
@@ -925,6 +936,65 @@ function parseSingleClause(
         note: rawTranscript.trim(),
       },
     };
+  }
+
+  // "...300 ka saamaan diya, paise baad mein denge" / "khate mein 300 jod do":
+  // goods now, money later = udhaar.
+  if (
+    (/\bbaad (?:mein|me|main)\b.*\b(?:denge|dega|degi|dunga|de denge|chukayenge)\b/.test(norm) ||
+      /\b(?:khate|khaate|khata|khaata|hisaab|hisab) (?:mein|me|main)\b.*\b(?:jodo|jod|likho|likh|daalo|dalo|chadhao|chadha)\b/.test(norm)) &&
+    /\d/.test(norm)
+  ) {
+    const customer = extractCustomerPrefix(norm) ?? extractLeadingName(norm);
+    let items = extractItemLines(norm);
+    let amt = extractAmountRupees(norm, items.map((l) => l.qty));
+    if (amt === undefined) {
+      // "300 jodo" is an amount, not 300 packets of "Jodo".
+      amt = extractAmountRupees(norm);
+      items = [];
+    }
+    if (customer && amt !== undefined) {
+      return {
+        type: 'ADD_CREDIT',
+        confidence: 0.9,
+        slots: {
+          customer,
+          amountPaise: Math.round(amt * 100),
+          items: items.length > 0 ? items : undefined,
+          note: rawTranscript.trim(),
+        },
+      };
+    }
+  }
+
+  // Natural speech for credit: "Pande ji ne (mujhse) 300 liye", "Sharma ji 500 ka
+  // saamaan le gaye", "Gupta ji ne 200 ka maal uthaya". The customer took goods
+  // or cash from the shop without paying, which is udhaar.
+  if (
+    /\b(?:liye|liya|li|lie|le gaye|le gaya|le gayi|le gae|le liye|le liya|uthaya|uthaye|uthaaya)\b/.test(norm) &&
+    !/\b(?:advance|ghar|apne liye|personal|wapas|vapas)\b/.test(norm) &&
+    /\d/.test(norm)
+  ) {
+    const customer = extractCustomerPrefix(norm) ?? extractLeadingName(norm);
+    let items = extractItemLines(norm);
+    let amt = extractAmountRupees(norm, items.map((l) => l.qty));
+    if (amt === undefined) {
+      // "300 jodo" is an amount, not 300 packets of "Jodo".
+      amt = extractAmountRupees(norm);
+      items = [];
+    }
+    if (customer && amt !== undefined) {
+      return {
+        type: 'ADD_CREDIT',
+        confidence: 0.9,
+        slots: {
+          customer,
+          amountPaise: Math.round(amt * 100),
+          items: items.length > 0 ? items : undefined,
+          note: rawTranscript.trim(),
+        },
+      };
+    }
   }
 
   // Supplier payment ("Ramesh ko 2000 diye") vs Customer payment ("Sharma ji ne 200 diye")

@@ -3,6 +3,7 @@ import { parseWithRules } from '@/nlu/ruleParser';
 import type { Customer, Lang } from '@/db/types';
 import { resolveCustomer } from '@/nlu/resolver';
 import { sarvamModeFor } from '@/voice/sarvamMode';
+import { coerceLlmShape, guardLlmResult } from '@/nlu/llmClient';
 
 /**
  * What browsers actually hand us. Chrome's hi-IN / mr-IN recogniser returns
@@ -93,6 +94,25 @@ const CASES: Case[] = [
   { say: 'Write a debt of ₹200 to Murugan.', lang: 'ta', intent: 'ADD_CREDIT', slots: { customer: 'Murugan', amountPaise: 20000 } },
   { say: 'Write a loan of ₹200 to Manjunath.', lang: 'kn', intent: 'ADD_CREDIT', slots: { customer: 'Manjunath', amountPaise: 20000 } },
   { say: 'Sunita paid 150 rupees by UPI.', lang: 'en', intent: 'RECORD_PAYMENT', slots: { customer: 'Sunita', amountPaise: 15000, mode: 'upi' } },
+  // How owners actually talk (real voice log: "Pande Ji Ne Mujhse ₹300 liye yaar")
+  { say: 'Pande Ji Ne Mujhse ₹300 liye yaar', intent: 'ADD_CREDIT', slots: { customer: 'Pande ji', amountPaise: 30000 } },
+  { say: 'पांडे जी ने मुझसे 300 रुपये लिए यार', intent: 'ADD_CREDIT', slots: { customer: 'Pande ji', amountPaise: 30000 } },
+  { say: 'Sharma ji 500 ka saamaan le gaye', intent: 'ADD_CREDIT', slots: { customer: 'Sharma ji', amountPaise: 50000 } },
+  { say: 'Gupta ji ne 200 ka maal uthaya', intent: 'ADD_CREDIT', slots: { customer: 'Gupta ji', amountPaise: 20000 } },
+  { say: 'arre Verma ji ne 150 de diye', intent: 'RECORD_PAYMENT', slots: { customer: 'Verma ji', amountPaise: 15000 } },
+  // "do" is also "two": "likh do" must never turn Rs 200 into Rs 2
+  { say: 'yaar Ramesh ke 200 udhaar likh do', intent: 'ADD_CREDIT', slots: { customer: 'Ramesh', amountPaise: 20000 } },
+  { say: 'Sharma ji ke 350 udhaar likh do', intent: 'ADD_CREDIT', slots: { customer: 'Sharma ji', amountPaise: 35000 } },
+  { say: '7 din se zyada baaki walon ko yaad dila do', intent: 'SEND_REMINDERS', slots: { minDays: 7 } },
+  { say: 'haan likh do', intent: 'CONFIRM_YES' },
+  { say: 'haan yaar', intent: 'CONFIRM_YES' },
+  { say: 'Raju ne 500 advance liya', intent: 'HELPER_EVENT', slots: { helper: 'Raju', amountPaise: 50000 } },
+  { say: 'ghar ke liye 500 nikale', intent: 'PERSONAL_WITHDRAWAL', slots: { amountPaise: 50000 } },
+  { say: 'bhai aaj ka profit kitna hua', intent: 'QUERY_PROFIT' },
+  { say: 'Pande ji ko teen sau ka saamaan diya hai, paise baad mein denge', intent: 'ADD_CREDIT', slots: { customer: 'Pande ji', amountPaise: 30000 } },
+  { say: 'Gupta ji aaj 2 kilo cheeni aur ek tel le gaye, 260 ka hua, baad mein denge', intent: 'ADD_CREDIT', slots: { customer: 'Gupta ji', amountPaise: 26000 } },
+  { say: 'Ankit bhai ke khaate mein 300 jod do', intent: 'ADD_CREDIT', slots: { customer: 'Ankit', amountPaise: 30000 } },
+  { say: 'Sharma ji ke khate mein 200 likh do', intent: 'ADD_CREDIT', slots: { customer: 'Sharma ji', amountPaise: 20000 } },
   { say: 'yes', lang: 'en', intent: 'CONFIRM_YES' },
   { say: 'no', lang: 'en', intent: 'CONFIRM_NO' },
 ];
@@ -140,5 +160,36 @@ describe('Sarvam output mode per language', () => {
   it('keeps native script for Tamil/Kannada when an LLM reads it', () => {
     expect(sarvamModeFor('ta', true)).toBe('codemix');
     expect(sarvamModeFor('kn', true)).toBe('codemix');
+  });
+});
+
+describe('LLM answers are checked before use', () => {
+  const req = { transcript: 'Gupta ji 2 kilo cheeni le gaye 260 baad mein denge', lang_hint: 'hi' };
+  it('accepts the flat {intent, ...slots} shape', () => {
+    const out = coerceLlmShape(
+      { intents: [{ intent: 'PROMISE_TO_PAY', confidence: 0.9, customer: 'Verma ji', date: '2026-12-01' }] },
+      req
+    ) as { intents: { type: string; slots: Record<string, unknown> }[]; transcript: string; confidence: number };
+    expect(out.intents[0].type).toBe('PROMISE_TO_PAY');
+    expect(out.intents[0].slots.customer).toBe('Verma ji');
+    expect(out.transcript).toBe(req.transcript);
+    expect(out.confidence).toBeCloseTo(0.9);
+  });
+  it('drops invented items and a sale that duplicates the udhaar', () => {
+    const guarded = guardLlmResult(
+      {
+        transcript: req.transcript,
+        language: 'hi',
+        confidence: 0.9,
+        intents: [
+          { type: 'RECORD_SALE', confidence: 0.9, slots: { amountPaise: 26000, items: [{ name: 'Cheeni', qty: 2, unit: 'kg' }] } },
+          { type: 'ADD_CREDIT', confidence: 0.9, slots: { customer: 'Gupta ji', amountPaise: 26000, items: [{ name: 'Cheeni', qty: 2, unit: 'kg' }, { name: 'Surf Excel', qty: 1, unit: 'packet' }] } },
+        ],
+      } as never,
+      req.transcript
+    );
+    expect(guarded.intents.map((i) => i.type)).toEqual(['ADD_CREDIT']);
+    const items = (guarded.intents[0].slots as { items?: { name: string }[] }).items ?? [];
+    expect(items.map((i) => i.name)).toEqual(['Cheeni']);
   });
 });
