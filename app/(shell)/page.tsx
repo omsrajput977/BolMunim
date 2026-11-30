@@ -19,6 +19,7 @@ import { t } from '@/i18n';
 import { entrySubtitle, entryTitle } from '@/i18n/labels';
 import { TrustBadge } from '@/ui/TrustBadge';
 import { useVoice } from '@/ui/VoiceContext';
+import { startWelcomeTour } from '@/ui/tourState';
 import { CheckCircleIcon, MicIcon } from '@/ui/Icons';
 
 export default function HomePage() {
@@ -220,7 +221,7 @@ export default function HomePage() {
             <button
               type="button"
               data-testid="home-watch-tour-btn"
-              onClick={() => void db.appMeta.put({ key: 'tourPending', value: true })}
+              onClick={() => void startWelcomeTour(db)}
               className="mt-4 w-full min-h-[48px] rounded-xl border-2 border-ink font-bold text-base inline-flex items-center justify-center gap-2"
             >
               <PlayGlyph />
