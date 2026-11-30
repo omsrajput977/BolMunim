@@ -77,3 +77,79 @@ test('cloud mic records real audio, uploads 16 kHz WAV and shows the parsed entr
   await expect(page.getByTestId('customer-row-Ankit Pandey')).toContainText('₹300');
   expect(errors).toEqual([]);
 });
+
+test('natural Hinglish voice context and Sarvam TTS reply endpoint fire end-to-end', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+
+  await page.route('**/api/health', (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        data: {
+          llm: false,
+          sttFile: true,
+          tts: true,
+          supabase: false,
+          llmProvider: null,
+          sttFileProvider: 'sarvam',
+          ttsProvider: 'sarvam',
+          timestamp: '2026-11-30T00:00:00.000Z',
+        },
+      },
+    })
+  );
+
+  const ttsTexts: string[] = [];
+  await page.route('**/api/tts', async (route) => {
+    const payload = route.request().postDataJSON() as { text?: string };
+    if (payload?.text) ttsTexts.push(payload.text);
+    // Minimal 1-sample silent WAV/MP3 data payload so Audio failsafe fallback or playback never stalls
+    return route.fulfill({
+      json: {
+        ok: true,
+        data: {
+          audioBase64: 'UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA',
+          mimeType: 'audio/wav',
+          provider: 'sarvam',
+        },
+      },
+    });
+  });
+
+  await page.goto('/');
+  await page.getByTestId('onboarding-continue-btn').click();
+  await page.getByTestId('onboarding-demo-btn').click();
+  await page.getByTestId('tour-skip-btn').click();
+  await expect(page.getByTestId('welcome-tour')).toBeHidden();
+
+  // 1. Implicit credit with item + joined currency + honorific
+  await page.getByTestId('shop-name-header').dispatchEvent('contextmenu');
+  await page.getByTestId('debug-transcript-input').fill('sharmaji 2 kilo cheeni, 200rupee ka lege gaye');
+  await page.getByTestId('debug-transcript-submit').click();
+  const sheet = page.getByTestId('confirm-sheet');
+  await expect(sheet).toBeVisible();
+  await expect(sheet).toContainText('Sharma ji');
+  await expect(sheet).toContainText('₹200');
+  await page.getByTestId('confirm-haan').click();
+  await expect(page.getByTestId('customer-row-Sharma ji')).toContainText('₹700');
+
+  // 2. Today hisaab summary query
+  await page.getByTestId('shop-name-header').dispatchEvent('contextmenu');
+  await page.getByTestId('debug-transcript-input').fill('aaj ka total hisab kitna hua?');
+  await page.getByTestId('debug-transcript-submit').click();
+  const card = page.getByTestId('query-result-card');
+  await expect(card).toBeVisible();
+  await expect(card).toContainText('आज का पूरा हिसाब');
+
+  // 3. Verify Settings TTS health pill and Test voice button
+  await page.goto('/settings');
+  await expect(page.getByTestId('settings-health-status')).toContainText('sarvam');
+  await page.getByTestId('settings-tts-test').click();
+
+  await expect.poll(() => ttsTexts.length).toBeGreaterThanOrEqual(4);
+  expect(ttsTexts.some((txt) => txt.includes('आज का पूरा हिसाब'))).toBe(true);
+  expect(errors).toEqual([]);
+});
