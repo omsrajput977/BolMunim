@@ -16,11 +16,14 @@ import type {
   VoiceLog,
 } from '@/db/types';
 import { parseWithRules } from '@/nlu/ruleParser';
+import { normalizeUtterance, transliterateDevanagari } from '@/nlu/normaliser';
+import { detectUtteranceLang } from '@/nlu/langDetect';
 import {
   resolveCustomer,
   resolveHelper,
   resolveItem,
   resolveSupplier,
+  scoreNameMatch,
 } from '@/nlu/resolver';
 import {
   computeCustomerFifoAgeing,
@@ -153,6 +156,8 @@ export interface DialogueSnapshot {
   consecutiveErrors: number;
   showQuickEntry: boolean;
   stampAnimationKey: number;
+  /** Language detected for the current spoken/text turn so replies match the user's language. */
+  replyLang?: Lang;
   /**
    * Further intents from the same sentence ("Sharma ji ne 200 diye aur Verma ji
    * ke 100 udhaar"), handled one after another once the current one is done.
@@ -204,6 +209,36 @@ const DEFAULT_SETTINGS: Shop['settings'] = {
   targetMarginPct: 15,
 };
 
+function matchDisambiguationChoice(
+  transcript: string,
+  options: DisambiguateOption[]
+): DisambiguateOption | undefined {
+  const norm = transliterateDevanagari(transcript).toLowerCase().trim();
+  if (!norm) return undefined;
+
+  if (/^(?:1|first|pahla|pehla|pehle|ek)\b/.test(norm)) return options[0];
+  if (/^(?:2|second|dusra|doosra|do)\b/.test(norm) && options[1]) return options[1];
+  if (/^(?:3|third|teesra|tisra|teen)\b/.test(norm) && options[2]) return options[2];
+
+  const direct = options.find((opt) => {
+    const label = opt.label.toLowerCase();
+    const firstWord = label.split(/\s+/)[0];
+    return label.includes(norm) || (firstWord.length >= 2 && norm.includes(firstWord));
+  });
+  if (direct) return direct;
+
+  let bestOpt: DisambiguateOption | undefined;
+  let bestScore = 0;
+  for (const opt of options) {
+    const score = scoreNameMatch(transcript, opt.label);
+    if (score > bestScore) {
+      bestScore = score;
+      bestOpt = opt;
+    }
+  }
+  return bestScore >= 0.72 ? bestOpt : undefined;
+}
+
 export async function processTranscriptTurn(
   db: BolMunimDB,
   prev: DialogueSnapshot,
@@ -213,6 +248,7 @@ export async function processTranscriptTurn(
     enteredBy?: string;
     nowDate?: Date;
     recentSave?: RecentSaveTracker | null;
+    detectedLanguage?: string;
     overrideParser?: (transcript: string, lang: Lang) => Promise<ParseResult>;
   } = {}
 ): Promise<{
@@ -229,7 +265,17 @@ export async function processTranscriptTurn(
 
   const shops = await db.shops.toArray();
   const shop: Shop | undefined = shops[0];
-  const lang: Lang = shop?.language ?? 'hi';
+  const shopLang: Lang = shop?.language ?? 'hi';
+  const fallbackLang: Lang = prev.state.startsWith('AWAITING_')
+    ? (prev.replyLang ?? shopLang)
+    : shopLang;
+  const lang: Lang = detectUtteranceLang(
+    transcript,
+    fallbackLang,
+    options.detectedLanguage
+  );
+  await loadLanguage(lang);
+  const basePrev: DialogueSnapshot = { ...prev, replyLang: lang };
   const settings = shop?.settings ?? DEFAULT_SETTINGS;
 
   const profiles = await db.profiles.toArray();
@@ -314,7 +360,7 @@ export async function processTranscriptTurn(
           ...prev.pending.intent,
           slots: { ...prev.pending.intent.slots, amountPaise: amendAmt },
         };
-        return prepareIntentForDialogue(db, prev, amendedIntent, parsed, {
+        return prepareIntentForDialogue(db, basePrev, amendedIntent, parsed, {
           shop,
           lang,
           settings,
@@ -333,7 +379,7 @@ export async function processTranscriptTurn(
       const reply = t(lang, 'replies.undo_done');
       return {
         snapshot: {
-          ...prev,
+          ...basePrev,
           state: 'IDLE',
           pending: null,
           lastSavedGroupId: null,
@@ -361,7 +407,7 @@ export async function processTranscriptTurn(
           amountPaise: primary.slots.amendmentAmountPaise,
         },
       };
-      return prepareIntentForDialogue(db, prev, amended, parsed, {
+      return prepareIntentForDialogue(db, basePrev, amended, parsed, {
         shop,
         lang,
         settings,
@@ -378,7 +424,7 @@ export async function processTranscriptTurn(
     }
 
     if (primary?.type === 'CONFIRM_YES') {
-      return confirmPendingAction(db, prev, {
+      return confirmPendingAction(db, basePrev, {
         enteredBy,
         lang,
         nowDate,
@@ -395,7 +441,7 @@ export async function processTranscriptTurn(
       const reply = t(lang, 'replies.cancelled');
       const cancelled = {
         snapshot: {
-          ...prev,
+          ...basePrev,
           state: 'IDLE' as const,
           pending: null,
           lastSpokenText: reply,
@@ -406,34 +452,105 @@ export async function processTranscriptTurn(
         speakText: reply,
         didSave: false,
       };
-      return drainQueuedIntents(db, cancelled, { enteredBy, nowDate, source });
+      return drainQueuedIntents(db, cancelled, { enteredBy, nowDate, source, lang });
+    }
+
+    if (!primary || primary.type === 'UNKNOWN' || parsed.confidence < 0.85) {
+      return {
+        snapshot: { ...basePrev, lastParseResult: parsed },
+        speakText: prev.pending.readBackText,
+        didSave: false,
+      };
     }
   }
 
   if (prev.state === 'AWAITING_DISAMBIGUATION' && prev.pending?.disambiguateOptions) {
-    const normTranscript = transcript.toLowerCase().trim();
-    const matchedOption = prev.pending.disambiguateOptions.find((opt) =>
-      opt.label.toLowerCase().includes(normTranscript) ||
-      normTranscript.includes(opt.label.toLowerCase().split(' ')[0])
+    if (primary?.type === 'CANCEL' || primary?.type === 'CONFIRM_NO') {
+      await logVoice('cancelled');
+      const reply = t(lang, 'replies.cancelled');
+      return {
+        snapshot: {
+          ...basePrev,
+          state: 'IDLE',
+          pending: null,
+          queuedIntents: [],
+          lastSpokenText: reply,
+          lastParseResult: parsed,
+        },
+        speakText: reply,
+        didSave: false,
+      };
+    }
+    const matchedOption = matchDisambiguationChoice(
+      transcript,
+      prev.pending.disambiguateOptions
     );
     if (matchedOption) {
-      return selectDisambiguationOption(db, prev, matchedOption, {
+      return selectDisambiguationOption(db, basePrev, matchedOption, {
         enteredBy,
         nowDate,
+        lang,
       });
+    }
+    if (!primary || primary.type === 'UNKNOWN' || parsed.confidence < 0.85) {
+      return {
+        snapshot: { ...basePrev, lastParseResult: parsed },
+        speakText: prev.pending.readBackText,
+        didSave: false,
+      };
     }
   }
 
   if (prev.state === 'AWAITING_SLOT' && prev.pending) {
+    if (
+      primary?.type === 'CANCEL' ||
+      (primary?.type === 'CONFIRM_NO' &&
+        typeof primary.slots.amendmentAmountPaise !== 'number')
+    ) {
+      await logVoice('cancelled');
+      const reply = t(lang, 'replies.cancelled');
+      return {
+        snapshot: {
+          ...basePrev,
+          state: 'IDLE',
+          pending: null,
+          queuedIntents: [],
+          lastSpokenText: reply,
+          lastParseResult: parsed,
+        },
+        speakText: reply,
+        didSave: false,
+      };
+    }
+
     const slotFilled = { ...prev.pending.intent };
-    if (prev.pending.missingSlot === 'amount') {
-      const amtMatch = parsed.intents[0]?.slots.amountPaise as number | undefined;
-      const numMatch = transcript.match(/\d+(?:\.\d+)?/);
-      const derivedPaise =
-        amtMatch ?? (numMatch ? Math.round(Number(numMatch[0]) * 100) : undefined);
-      if (derivedPaise && derivedPaise > 0) {
-        slotFilled.slots = { ...slotFilled.slots, amountPaise: derivedPaise };
-        return prepareIntentForDialogue(db, prev, slotFilled, parsed, {
+    const normSlot = normalizeUtterance(transcript).normalized;
+    const numericMatch = normSlot.match(/\d+(?:\.\d+)?/);
+    const spokenRupeesPaise = numericMatch
+      ? Math.round(Number(numericMatch[0]) * 100)
+      : undefined;
+    const missing = prev.pending.missingSlot;
+
+    if (missing === 'amount' || missing === 'dayclose_cash' || missing === 'dayclose_upi') {
+      const slotKey =
+        missing === 'amount'
+          ? 'amountPaise'
+          : missing === 'dayclose_cash'
+            ? 'cashCountedPaise'
+            : 'upiTotalPaise';
+      const parsedAmt =
+        missing === 'amount'
+          ? ((primary?.slots.amendmentAmountPaise as number | undefined) ??
+            (primary?.slots.amountPaise as number | undefined))
+          : undefined;
+      const derivedPaise = parsedAmt ?? spokenRupeesPaise;
+      const valid =
+        missing === 'amount'
+          ? derivedPaise !== undefined && derivedPaise > 0
+          : derivedPaise !== undefined;
+      if (valid) {
+        slotFilled.slots = { ...slotFilled.slots, [slotKey]: derivedPaise };
+        return prepareIntentForDialogue(db, basePrev, slotFilled, parsed, {
           shop,
           lang,
           settings,
@@ -448,51 +565,14 @@ export async function processTranscriptTurn(
           recentSave: options.recentSave,
         });
       }
-    } else if (prev.pending.missingSlot === 'dayclose_cash') {
-      const numMatch = transcript.match(/\d+(?:\.\d+)?/);
-      const cashPaise = numMatch ? Math.round(Number(numMatch[0]) * 100) : undefined;
-      if (cashPaise !== undefined) {
-        slotFilled.slots = { ...slotFilled.slots, cashCountedPaise: cashPaise };
-        return prepareIntentForDialogue(db, prev, slotFilled, parsed, {
-          shop,
-          lang,
-          settings,
-          customers,
-          items,
-          suppliers,
-          helpers,
-          entries,
-          enteredBy,
-          nowDate,
-          source,
-          recentSave: options.recentSave,
-        });
-      }
-    } else if (prev.pending.missingSlot === 'dayclose_upi') {
-      const numMatch = transcript.match(/\d+(?:\.\d+)?/);
-      const upiPaise = numMatch ? Math.round(Number(numMatch[0]) * 100) : undefined;
-      if (upiPaise !== undefined) {
-        slotFilled.slots = { ...slotFilled.slots, upiTotalPaise: upiPaise };
-        return prepareIntentForDialogue(db, prev, slotFilled, parsed, {
-          shop,
-          lang,
-          settings,
-          customers,
-          items,
-          suppliers,
-          helpers,
-          entries,
-          enteredBy,
-          nowDate,
-          source,
-          recentSave: options.recentSave,
-        });
-      }
-    } else if (prev.pending.missingSlot === 'customer') {
-      const rawCustomer = transcript.trim();
+    } else if (missing === 'customer') {
+      const rawCustomer = transcript
+        .trim()
+        .replace(/\s+(?:ke|ka|ki|ko|naam|khate|khata)(?:\s+mein)?\s*$/i, '')
+        .trim();
       if (rawCustomer.length >= 2) {
         slotFilled.slots = { ...slotFilled.slots, customer: rawCustomer };
-        return prepareIntentForDialogue(db, prev, slotFilled, parsed, {
+        return prepareIntentForDialogue(db, basePrev, slotFilled, parsed, {
           shop,
           lang,
           settings,
@@ -507,6 +587,14 @@ export async function processTranscriptTurn(
           recentSave: options.recentSave,
         });
       }
+    }
+
+    if (!primary || primary.type === 'UNKNOWN' || parsed.confidence < 0.85) {
+      return {
+        snapshot: { ...basePrev, lastParseResult: parsed },
+        speakText: prev.pending.readBackText,
+        didSave: false,
+      };
     }
   }
 
@@ -516,7 +604,7 @@ export async function processTranscriptTurn(
     const reply = t(lang, 'replies.cancelled');
     return {
       snapshot: {
-        ...prev,
+        ...basePrev,
         state: 'IDLE',
         pending: null,
         queuedIntents: [],
@@ -545,7 +633,8 @@ export async function processTranscriptTurn(
     });
     return {
       snapshot: {
-        ...prev,
+        ...basePrev,
+        replyLang: newLang,
         state: 'SPEAKING',
         pending: null,
         lastSpokenText: reply,
@@ -561,14 +650,14 @@ export async function processTranscriptTurn(
   if (primary?.type === 'REPEAT') {
     const reply = prev.lastSpokenText || t(lang, 'replies.listening');
     return {
-      snapshot: { ...prev, state: 'SPEAKING', lastParseResult: parsed },
+      snapshot: { ...basePrev, state: 'SPEAKING', lastParseResult: parsed },
       speakText: reply,
       didSave: false,
     };
   }
   if (primary?.type === 'HELP') {
     return {
-      snapshot: { ...prev, state: 'IDLE', lastParseResult: parsed },
+      snapshot: { ...basePrev, state: 'IDLE', lastParseResult: parsed },
       speakText: t(lang, 'tagline'),
       didSave: false,
       navigateTo: '/help',
@@ -582,7 +671,7 @@ export async function processTranscriptTurn(
     const reply = t(lang, 'replies.unclear');
     return {
       snapshot: {
-        ...prev,
+        ...basePrev,
         state: 'ERROR',
         pending: null,
         lastSpokenText: reply,
@@ -598,7 +687,7 @@ export async function processTranscriptTurn(
   // A fresh sentence replaces anything still queued from an earlier one.
   const firstResult = await prepareIntentForDialogue(
     db,
-    { ...prev, queuedIntents: parsed.intents.slice(1) },
+    { ...basePrev, queuedIntents: parsed.intents.slice(1) },
     primary,
     parsed,
     {
@@ -621,6 +710,7 @@ export async function processTranscriptTurn(
     enteredBy,
     nowDate,
     source,
+    lang,
     recentSave: options.recentSave,
   });
 }
@@ -640,6 +730,7 @@ async function drainQueuedIntents(
     enteredBy?: string;
     nowDate?: Date;
     source?: VoiceLog['source'];
+    lang?: Lang;
     recentSave?: RecentSaveTracker | null;
   }
 ): Promise<TurnResult> {
@@ -655,6 +746,8 @@ async function drainQueuedIntents(
     const [next, ...rest] = queue;
     const nowDate = opts.nowDate ?? new Date();
     const shop = (await db.shops.toArray())[0];
+    const turnLang: Lang = opts.lang ?? snap.replyLang ?? shop?.language ?? 'hi';
+    await loadLanguage(turnLang);
     const profiles = await db.profiles.toArray();
     const [customers, items, suppliers, helpers, entries] = await Promise.all([
       db.customers.toArray(),
@@ -665,18 +758,18 @@ async function drainQueuedIntents(
     ]);
     const parsed: ParseResult = snap.lastParseResult ?? {
       transcript: '',
-      language: shop?.language ?? 'hi',
+      language: turnLang,
       confidence: next.confidence,
       intents: [next],
     };
     const nextRes = await prepareIntentForDialogue(
       db,
-      { ...snap, queuedIntents: rest },
+      { ...snap, replyLang: turnLang, queuedIntents: rest },
       next,
       parsed,
       {
         shop,
-        lang: shop?.language ?? 'hi',
+        lang: turnLang,
         settings: shop?.settings ?? DEFAULT_SETTINGS,
         customers,
         items,
@@ -2054,7 +2147,8 @@ async function confirmPendingActionCore(
   const nowDate = opts.nowDate ?? new Date();
   const nowIso = nowDate.toISOString();
   const shop = (await db.shops.toArray())[0];
-  const lang = opts.lang ?? shop?.language ?? 'hi';
+  const lang = opts.lang ?? prev.replyLang ?? shop?.language ?? 'hi';
+  await loadLanguage(lang);
   const profiles = await db.profiles.toArray();
   const enteredBy = opts.enteredBy ?? profiles[0]?.id ?? 'owner';
   const source = opts.source ?? pending.source;
@@ -2066,6 +2160,7 @@ async function confirmPendingActionCore(
     return {
       snapshot: {
         ...prev,
+        replyLang: lang,
         state: 'IDLE',
         pending: null,
         lastSpokenText: reply,
@@ -2565,6 +2660,7 @@ async function confirmPendingActionCore(
   return {
     snapshot: {
       ...prev,
+      replyLang: lang,
       state: result ? 'UNDO_WINDOW' : 'IDLE',
       pending: null,
       lastSavedGroupId: result?.groupId ?? prev.lastSavedGroupId,
@@ -2598,6 +2694,7 @@ export async function confirmPendingAction(
     enteredBy: opts.enteredBy,
     nowDate: opts.nowDate,
     source: opts.source,
+    lang: res.snapshot.replyLang ?? opts.lang,
   });
 }
 
@@ -2605,14 +2702,15 @@ export async function selectDisambiguationOption(
   db: BolMunimDB,
   prev: DialogueSnapshot,
   option: DisambiguateOption,
-  opts: { enteredBy?: string; nowDate?: Date } = {}
+  opts: { enteredBy?: string; nowDate?: Date; lang?: Lang } = {}
 ) {
   if (!prev.pending) {
     return { snapshot: prev, speakText: '', didSave: false };
   }
   const nowDate = opts.nowDate ?? new Date();
   const shop = (await db.shops.toArray())[0];
-  const lang: Lang = shop?.language ?? 'hi';
+  const lang: Lang = opts.lang ?? prev.replyLang ?? shop?.language ?? 'hi';
+  await loadLanguage(lang);
   const [customers, items, suppliers, helpers, entries] = await Promise.all([
     db.customers.toArray(),
     db.items.toArray(),

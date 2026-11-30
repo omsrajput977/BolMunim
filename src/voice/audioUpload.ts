@@ -66,7 +66,7 @@ export async function getServerSttCapabilities(): Promise<{
  */
 export async function transcribeAudioBlob(
   opts: TranscribeAudioOptions
-): Promise<{ transcript: string; confidence: number }> {
+): Promise<{ transcript: string; confidence: number; detectedLanguage?: string }> {
   const require16kHzWav =
     opts.require16kHzWav ??
     ['wisprflow', 'sarvam'].includes((await getServerSttCapabilities()).sttFileProvider ?? '');
@@ -111,7 +111,7 @@ export async function transcribeAudioBlob(
   const res = await fetch('/api/stt-file', { method: 'POST', body: formData });
   const json = (await res.json().catch(() => null)) as {
     ok: boolean;
-    data?: { transcript: string; confidence: number };
+    data?: { transcript: string; confidence: number; detectedLanguage?: string };
     error?: string;
   } | null;
 
@@ -122,5 +122,6 @@ export async function transcribeAudioBlob(
   return {
     transcript: json.data.transcript ?? '',
     confidence: json.data.confidence ?? 0.85,
+    detectedLanguage: json.data.detectedLanguage,
   };
 }
