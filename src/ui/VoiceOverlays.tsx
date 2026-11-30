@@ -56,8 +56,16 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
     setDebugOpen(true);
   };
 
+  const isAwaiting = snapshot.state.startsWith('AWAITING_');
+  const activeLang: Lang =
+    isAwaiting ||
+    snapshot.state === 'SPEAKING' ||
+    snapshot.state === 'UNDO_WINDOW' ||
+    snapshot.state === 'ERROR'
+      ? (snapshot.replyLang ?? lang)
+      : lang;
   const langLabel =
-    SUPPORTED_LANGS.find((l) => l.code === lang)?.nativeName ?? 'हिन्दी';
+    SUPPORTED_LANGS.find((l) => l.code === activeLang)?.nativeName ?? 'हिन्दी';
 
   return (
     <>
@@ -104,11 +112,11 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-44 left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-[424px] z-[55] bg-ink text-paper border-2 border-marigold rounded-bahi p-4"
+          className={`fixed ${isAwaiting ? 'top-4' : 'bottom-44'} left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-[424px] z-[55] bg-ink text-paper border-2 border-marigold rounded-bahi p-4`}
         >
           <div className="flex items-center justify-between gap-2 mb-2">
             <span className="text-sm font-bold text-marigold">
-              {t(lang, 'mic.listening_in', { lang: langLabel })}
+              {t(activeLang, 'mic.listening_in', { lang: langLabel })}
             </span>
             <div className="flex items-center gap-1 h-6" aria-hidden="true">
               {[0, 1, 2, 3, 4, 5, 6, 7].map((bar) => (
@@ -121,7 +129,7 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
             </div>
           </div>
           <p className="text-xl font-bold min-h-[28px]">
-            {liveTranscript || t(lang, 'replies.listening')}
+            {liveTranscript || t(activeLang, 'replies.listening')}
           </p>
         </div>
       )}
@@ -135,7 +143,7 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
         >
           <div className="flex items-center gap-2 min-w-0">
             <span className="inline-flex items-center justify-center px-2.5 py-1 rounded-full border-2 border-bahi-red text-bahi-red text-xs font-bold shrink-0">
-              {t(lang, 'undo.stamp')}
+              {t(activeLang, 'undo.stamp')}
             </span>
             <span className="text-base font-bold truncate">
               {snapshot.lastSavedSummary}
@@ -147,7 +155,7 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
             onClick={triggerUndo}
             className="min-h-[48px] px-4 rounded-bahi bg-bad text-paper font-bold text-base shrink-0"
           >
-            {t(lang, 'undo.button')}
+            {t(activeLang, 'undo.button')}
           </button>
         </div>
       )}
@@ -186,7 +194,7 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
                 </div>
                 {snapshot.pending.newEntityName && (
                   <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-warn border border-warn/40">
-                    {t(lang, 'trust.new')}
+                    {t(activeLang, 'trust.new')}
                   </span>
                 )}
               </div>
@@ -202,7 +210,10 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
                         const num = Number(amountDraft);
                         if (!Number.isFinite(num) || num <= 0) return;
                         setEditingAmount(false);
-                        await submitTranscript(`nahi ${num}`, 'debug_input');
+                        await submitTranscript(
+                          `${activeLang === 'en' ? 'no' : 'nahi'} ${num}`,
+                          'debug_input'
+                        );
                       }}
                       className="flex items-center gap-2"
                     >
@@ -222,7 +233,7 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
                         data-testid="confirm-edit-amount-save"
                         className="min-h-[48px] px-3 rounded-bahi bg-ink text-paper text-sm font-bold"
                       >
-                        {t(lang, 'common.save')}
+                        {t(activeLang, 'common.save')}
                       </button>
                       <button
                         type="button"
@@ -233,7 +244,7 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
                         }}
                         className="min-h-[48px] px-3 rounded-bahi border border-rule text-sm font-bold"
                       >
-                        {t(lang, 'common.cancel')}
+                        {t(activeLang, 'common.cancel')}
                       </button>
                     </form>
                   ) : (
@@ -252,7 +263,7 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
                           }}
                           className="min-h-[40px] px-3 rounded-bahi border border-rule bg-white text-sm font-bold text-ink shrink-0"
                         >
-                          {t(lang, 'confirm.edit_amount')}
+                          {t(activeLang, 'confirm.edit_amount')}
                         </button>
                       )}
                     </div>
@@ -275,7 +286,7 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
               <PaymentExceedsButtons
                 customerId={snapshot.pending.resolvedCustomer.id}
                 fullAmountPaise={snapshot.pending.amountPaise ?? 0}
-                lang={lang}
+                lang={activeLang}
                 onConfirm={confirmCurrent}
                 onCancel={cancelCurrent}
               />
@@ -288,8 +299,8 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
                   className="min-h-[64px] rounded-bahi border-2 border-bad bg-white text-bad text-xl font-bold"
                 >
                   {snapshot.pending.confirmKind === 'upi_verify'
-                    ? t(lang, 'confirm.no_pending')
-                    : t(lang, 'confirm.nahi')}
+                    ? t(activeLang, 'confirm.no_pending')
+                    : t(activeLang, 'confirm.nahi')}
                 </button>
                 <button
                   type="button"
@@ -298,8 +309,8 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
                   className="min-h-[64px] rounded-bahi bg-ok text-paper text-xl font-bold"
                 >
                   {snapshot.pending.confirmKind === 'upi_verify'
-                    ? t(lang, 'confirm.yes_received')
-                    : t(lang, 'confirm.haan')}
+                    ? t(activeLang, 'confirm.yes_received')
+                    : t(activeLang, 'confirm.haan')}
                 </button>
               </div>
             )}
@@ -311,15 +322,17 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
                 onClick={() => setShowParsedDebug((v) => !v)}
                 className="text-sm text-ink/70 underline py-1"
               >
-                {t(lang, 'confirm.parsed_as')} ({snapshot.pending.parsed.confidence})
+                {t(activeLang, 'confirm.parsed_as')} ({snapshot.pending.parsed.confidence})
               </button>
               <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => startListening(false)}
+                  onClick={() => startListening(false, { langOverride: activeLang })}
                   className="text-sm text-ink underline py-1 font-bold"
                 >
-                  {isListening ? t(lang, 'replies.listening') : t(lang, 'confirm.speak_reply')}
+                  {isListening
+                    ? t(activeLang, 'replies.listening')
+                    : t(activeLang, 'confirm.speak_reply')}
                 </button>
                 <button
                   type="button"
@@ -329,7 +342,7 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
                   }
                   className="text-sm text-bahi-red underline py-1 font-bold"
                 >
-                  {t(lang, 'debug.open_button')}
+                  {t(activeLang, 'debug.open_button')}
                 </button>
               </div>
             </div>
@@ -370,7 +383,7 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
                 onClick={cancelCurrent}
                 className="w-full min-h-[56px] rounded-bahi border border-rule text-ink font-bold"
               >
-                {t(lang, 'common.cancel')}
+                {t(activeLang, 'common.cancel')}
               </button>
             </div>
           </div>
@@ -381,7 +394,8 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
         <SlotInputSheet
           question={snapshot.pending.readBackText}
           missingSlot={snapshot.pending.missingSlot}
-          lang={lang}
+          lang={activeLang}
+          onStartTyping={pauseAwaitTimer}
           onSubmit={(val) => submitTranscript(val, 'debug_input')}
           onCancel={cancelCurrent}
         />
@@ -401,7 +415,7 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
               onClick={dismissQueryResult}
               className="min-w-[40px] min-h-[40px] rounded-bahi border border-rule text-sm font-bold px-2"
             >
-              {t(lang, 'common.close')}
+              {t(activeLang, 'common.close')}
             </button>
           </div>
           <p className="text-base">{snapshot.lastQueryResult.body}</p>
@@ -417,7 +431,7 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
                     {r.badgeTier && (
                       <TrustBadge
                         tier={r.badgeTier as 'green' | 'amber' | 'red' | 'new'}
-                        lang={lang}
+                        lang={activeLang}
                       />
                     )}
                     <span className="font-bold tnum">{r.value}</span>
@@ -446,14 +460,14 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
               onClick={() => openDebugWithPrefill(lastTranscript)}
               className="min-h-[40px] px-3 rounded-bahi bg-ink text-paper text-sm font-bold"
             >
-              {t(lang, 'debug.open_button')}
+              {t(activeLang, 'debug.open_button')}
             </button>
             <button
               type="button"
               onClick={openQuickEntry}
               className="min-h-[40px] px-3 rounded-bahi border border-ink text-ink text-sm font-bold bg-white"
             >
-              {t(lang, 'quick_entry.title')}
+              {t(activeLang, 'quick_entry.title')}
             </button>
           </div>
         </div>
@@ -578,12 +592,14 @@ function SlotInputSheet({
   lang,
   onSubmit,
   onCancel,
+  onStartTyping,
 }: {
   question: string;
   missingSlot?: 'customer' | 'amount' | 'item' | 'dayclose_cash' | 'dayclose_upi';
   lang: Lang;
   onSubmit: (val: string) => Promise<void>;
   onCancel: () => Promise<void>;
+  onStartTyping?: () => void;
 }) {
   const [val, setVal] = useState('');
   const isNumeric =
@@ -610,7 +626,10 @@ function SlotInputSheet({
           type={isNumeric ? 'number' : 'text'}
           inputMode={isNumeric ? 'numeric' : 'text'}
           value={val}
-          onChange={(e) => setVal(e.target.value)}
+          onChange={(e) => {
+            onStartTyping?.();
+            setVal(e.target.value);
+          }}
           className="w-full min-h-[56px] px-3 rounded-bahi border-2 border-ink bg-white text-xl"
           autoFocus
         />
