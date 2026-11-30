@@ -516,7 +516,10 @@
   },
   "shell": {
     "switch_profile": "Change who is speaking",
-    "modules": "Main sections"
+    "modules": "Main sections",
+    "sample_banner": "You are viewing sample data",
+    "sample_start": "Start my own shop",
+    "sample_confirm": "This deletes the sample shop on this phone and starts a new, empty one. Continue?"
   },
   "tour": {
     "label": "How BolMunim works",

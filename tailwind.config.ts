@@ -24,7 +24,7 @@ const config: Config = {
         sans: ['var(--font-mukta)', 'var(--font-tamil)', 'var(--font-kannada)', 'system-ui', 'sans-serif'],
       },
       borderRadius: {
-        bahi: '6px',
+        bahi: '12px',
       },
     },
   },

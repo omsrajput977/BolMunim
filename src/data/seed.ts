@@ -35,6 +35,11 @@ function deterministicId(prefix: string, index: number): string {
   return `01SEED${prefix.toUpperCase().slice(0, 6).padEnd(6, '0')}${padded}`;
 }
 
+/** True for the built-in sample shop ("Sai Kirana Store" demo data). */
+export function isSampleShopId(id: string | undefined): boolean {
+  return Boolean(id && id.startsWith('01SEED'));
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 

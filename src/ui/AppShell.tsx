@@ -7,7 +7,7 @@ import { usePathname } from 'next/navigation';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { getDb } from '@/db/schema';
 import type { Lang, Shop } from '@/db/types';
-import { seedDatabase } from '@/data/seed';
+import { clearAllDatabaseData, isSampleShopId, seedDatabase } from '@/data/seed';
 import { SUPPORTED_LANGS, isLanguageLoaded, loadAllLanguages, loadLanguage, t } from '@/i18n';
 import { isValidVaultKey, restoreErrorKey, restoreFromVault } from '@/db/sync';
 import { ulid } from 'ulid';
@@ -393,7 +393,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="min-h-[100dvh] bg-paper text-ink max-w-md mx-auto flex flex-col pb-40">
+    <div className="min-h-[100dvh] bg-paper text-ink max-w-md mx-auto flex flex-col pb-48">
       <header className="bg-bahi-red text-paper px-4 pt-3 pb-0 sticky top-0 z-20 no-print safe-top shadow-md shadow-bahi-red/10">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0 flex-1">
@@ -487,6 +487,27 @@ function ShellInner({ children }: { children: React.ReactNode }) {
         <div className="stitch-divider mt-2.5 -mx-4 opacity-80" />
       </header>
 
+      {isSampleShopId(shop.id) && (
+        <div
+          data-testid="sample-data-banner"
+          className="mx-3 mt-3 rounded-2xl bg-marigold/15 border border-marigold/50 px-3.5 py-2.5 flex items-center gap-3 no-print"
+        >
+          <span className="flex-1 text-sm font-bold leading-snug">{t(lang, 'shell.sample_banner')}</span>
+          <button
+            type="button"
+            data-testid="sample-start-own-btn"
+            onClick={async () => {
+              if (!window.confirm(t(lang, 'shell.sample_confirm'))) return;
+              await clearAllDatabaseData(db);
+              window.location.href = '/';
+            }}
+            className="shrink-0 min-h-[40px] px-3.5 rounded-xl bg-bahi-red text-paper text-sm font-bold"
+          >
+            {t(lang, 'shell.sample_start')}
+          </button>
+        </div>
+      )}
+
       <main className="flex-1">{children}</main>
 
       <VoiceOverlays lang={lang} />
@@ -500,7 +521,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
       />
 
       {/* Persistent mic, docked over the centre of the tab bar */}
-      <div className="fixed bottom-[calc(28px+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-30 pointer-events-none no-print">
+      <div className="fixed bottom-[calc(70px+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-30 pointer-events-none no-print">
         <button
           type="button"
           data-testid="mic-button"
@@ -529,7 +550,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
               startListening(false);
             }
           }}
-          className={`pointer-events-auto w-[84px] h-[84px] rounded-full text-paper flex flex-col items-center justify-center border-[5px] border-paper shadow-xl shadow-ink/30 transition-all active:scale-95 ${
+          className={`pointer-events-auto w-[76px] h-[76px] rounded-full text-paper flex flex-col items-center justify-center border-[5px] border-paper shadow-xl shadow-ink/30 transition-all active:scale-95 ${
             isListening ? 'bg-bahi-red mic-listening' : 'bg-ink'
           }`}
         >
@@ -546,7 +567,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
         className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-white/95 backdrop-blur border-t border-rule z-20 no-print safe-bottom shadow-[0_-6px_20px_rgba(27,35,64,0.06)]"
       >
         <ul className="grid grid-cols-5">
-          {navItems.map((item, i) => {
+          {navItems.map((item) => {
             const isActive =
               item.href === '/'
                 ? pathname === '/'
@@ -557,16 +578,14 @@ function ShellInner({ children }: { children: React.ReactNode }) {
                 <Link
                   href={item.href}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`min-h-[60px] flex flex-col items-center gap-0.5 text-[13px] ${
-                    i === 2 ? 'justify-end pb-1.5' : 'justify-center'
-                  } ${
+                  className={`min-h-[60px] flex flex-col items-center justify-center gap-0.5 text-[13px] ${
                     isActive ? 'text-bahi-red font-bold' : 'text-ink/70'
                   }`}
                 >
                   <span
                     className={`px-3.5 py-1 rounded-full transition-colors ${
                       isActive ? 'bg-bahi-red/10' : ''
-                    } ${i === 2 ? 'hidden' : ''}`}
+                    }`}
                   >
                     <Icon className="w-5 h-5" />
                   </span>
