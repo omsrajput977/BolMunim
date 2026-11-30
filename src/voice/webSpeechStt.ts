@@ -87,13 +87,17 @@ export class WebSpeechSttProvider implements SttProvider {
       const recognition = new Ctor();
       this.activeRecognition = recognition;
       recognition.lang = getSpeechLocale(options.lang);
-      recognition.continuous = Boolean(options.keepListening);
+      // Always continuous: in single-shot mode Chrome ends at the first short
+      // pause, so "Sharma ji ke... 350 udhaar" was cut after "Sharma ji ke"
+      // and the half sentence was acted on. Our own post-speech silence timer
+      // decides when the owner has finished instead.
+      recognition.continuous = true;
       recognition.interimResults = true;
       recognition.maxAlternatives = 3;
 
       // Silence timer ONLY begins after speech results start arriving (never before user speaks)
       const postSpeechSilenceMs =
-        options.silenceTimeoutMs ?? (options.keepListening ? 2500 : 1500);
+        options.silenceTimeoutMs ?? (options.keepListening ? 2500 : 1800);
       const maxMs = options.maxDurationMs ?? (options.keepListening ? 30000 : 14000);
 
       let latestFinal = '';
@@ -171,7 +175,12 @@ export class WebSpeechSttProvider implements SttProvider {
 
         if (finalJoined.trim()) {
           latestFinal = finalJoined.trim();
-          latestAlts = alts;
+          // Alternatives are per segment; they only describe the whole
+          // utterance when it arrived as one segment.
+          const finalCount = Array.from({ length: event.results.length }, (_, i) => event.results[i]).filter(
+            (r) => r.isFinal
+          ).length;
+          latestAlts = finalCount === 1 ? alts : [{ transcript: latestFinal, confidence: latestConfidence }];
         }
         latestInterim = `${finalJoined} ${interim}`.trim();
         options.onInterim?.(latestInterim);

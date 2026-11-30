@@ -25,7 +25,7 @@ import {
 import { reverseLedgerGroup } from '@/db/outbox';
 import { SttError, WebSpeechSttProvider } from '@/voice/webSpeechStt';
 import { WebSpeechTtsProvider, playSuccessChime } from '@/voice/webSpeechTts';
-import type { SttProvider } from '@/voice/types';
+import type { SttProvider, SttResult } from '@/voice/types';
 import { clearLocalInboxQueue, createInboxStore } from '@/db/inboxStore';
 import { getOrCreateInboxKey, runSyncCycle } from '@/db/sync';
 import { importPublicOrder } from '@/domain/order';
@@ -611,8 +611,9 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
           },
         });
         setIsListening(false);
-        if (result.transcript.trim()) {
-          await submitTranscript(result.transcript, 'mic');
+        const best = pickBestAlternative(result, meta.lang);
+        if (best.trim()) {
+          await submitTranscript(best, 'mic');
         } else {
           if (heardInterim.trim()) {
             setLastTranscript(heardInterim.trim());
@@ -650,7 +651,10 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
         const detail =
           code === 'network' && err instanceof Error && err.message.includes('STT_FILE_API_KEY')
             ? err.message
-            : t(meta.lang, `mic_errors.${errorKey}`);
+            : code === 'network' && !isGoogleChrome()
+              ? // Chromium, Brave, Edge-on-Linux etc. expose the API but have no speech service.
+                t(meta.lang, 'mic_errors.unsupported')
+              : t(meta.lang, `mic_errors.${errorKey}`);
         setVoiceErrorDetail(detail);
         const msg = t(meta.lang, 'replies.unclear');
         setSnapshot((prev) => {
@@ -717,4 +721,44 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       {children}
     </VoiceContext.Provider>
   );
+}
+
+/**
+ * Chrome returns up to three guesses for one utterance. Use the first one the
+ * parser can act on (fewest missing details, highest confidence) rather than
+ * blindly taking guess #1, which is often a near-miss like a dropped "ke".
+ */
+function pickBestAlternative(result: SttResult, lang: Lang): string {
+  const primary = result.transcript.trim();
+  const candidates = [
+    primary,
+    ...result.alternatives.map((a) => a.transcript.trim()),
+  ].filter((txt, i, arr) => txt && arr.indexOf(txt) === i);
+  if (candidates.length < 2) return primary;
+
+  const score = (txt: string): number => {
+    const parsed = parseWithRules(txt, lang);
+    const first = parsed.intents[0];
+    if (!first || first.type === 'UNKNOWN') return 0;
+    return parsed.confidence - (parsed.needsClarification ? 0.3 : 0);
+  };
+  let bestTxt = primary;
+  let bestScore = score(primary);
+  for (const txt of candidates.slice(1)) {
+    const sc = score(txt);
+    // Only move off guess #1 for a clearly better reading.
+    if (sc > bestScore + 0.05) {
+      bestTxt = txt;
+      bestScore = sc;
+    }
+  }
+  return bestTxt;
+}
+
+function isGoogleChrome(): boolean {
+  if (typeof navigator === 'undefined') return true;
+  const uaData = (navigator as Navigator & { userAgentData?: { brands?: { brand: string }[] } })
+    .userAgentData;
+  if (uaData?.brands) return uaData.brands.some((b) => b.brand === 'Google Chrome');
+  return /Chrome\//.test(navigator.userAgent) && !/Edg\/|OPR\/|Brave/.test(navigator.userAgent);
 }
