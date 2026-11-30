@@ -8,14 +8,17 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        'bahi-red': 'var(--bahi-red)',
-        ink: 'var(--ink)',
-        paper: 'var(--paper)',
-        rule: 'var(--rule)',
-        marigold: 'var(--marigold)',
-        ok: 'var(--ok)',
-        warn: 'var(--warn)',
-        bad: 'var(--bad)',
+        // Hex values (mirroring the :root variables in globals.css) so opacity
+        // modifiers such as ring-marigold/80 or text-ink/75 are generated;
+        // Tailwind drops those classes silently for plain var() colours.
+        'bahi-red': '#8C1C2B',
+        ink: '#1B2340',
+        paper: '#FAFBF7',
+        rule: '#D5E0EE',
+        marigold: '#D9A21B',
+        ok: '#1F7A4D',
+        warn: '#9A5B00',
+        bad: '#C62828',
       },
       fontFamily: {
         sans: ['var(--font-mukta)', 'var(--font-tamil)', 'var(--font-kannada)', 'system-ui', 'sans-serif'],
