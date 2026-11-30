@@ -187,7 +187,7 @@ describe('Cloud STT voice integration (Sarvam AI & Wispr Flow)', () => {
     expect(errRes.status).toBe(502);
   });
 
-  it('routes Sarvam AI live/file audio to saaras:v4 in codemix mode with preserved filename and probability', async () => {
+  it('routes Sarvam AI live/file audio to saaras:v4 (translit for Hindi) with an accepted MIME type, preserved filename and probability', async () => {
     process.env.STT_FILE_PROVIDER = 'sarvam';
     process.env.STT_FILE_API_KEY = 'sarvam-test-key';
 
@@ -239,9 +239,12 @@ describe('Cloud STT voice integration (Sarvam AI & Wispr Flow)', () => {
     );
     const sentBody = capturedInit?.body as FormData;
     expect(sentBody.get('model')).toBe('saaras:v4');
-    expect(sentBody.get('mode')).toBe('codemix');
+    // Roman Hinglish is what the rule parser reads best (see sarvamMode.ts).
+    expect(sentBody.get('mode')).toBe('translit');
     expect(sentBody.get('language_code')).toBe('hi-IN');
     const sentFile = sentBody.get('file') as File;
     expect(sentFile.name).toBe('clip.webm');
+    // Sarvam refuses audio/webm by MIME; it must go as a type it accepts.
+    expect(sentFile.type).toBe('application/octet-stream');
   });
 });

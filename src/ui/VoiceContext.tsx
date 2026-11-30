@@ -103,8 +103,9 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
     const { loadShopDictionaryContext, transcribeAudioBlob } = await import(
       '@/voice/audioUpload'
     );
-    const needWav = healthSttRef.current.sttFileProvider === 'wisprflow';
-    const dictionaryContext = needWav ? await loadShopDictionaryContext(db) : [];
+    // Wispr Flow and Sarvam reject browser WebM/Opus; send 16 kHz mono WAV.
+    const needWav = needsWavUpload(healthSttRef.current.sttFileProvider);
+    const dictionaryContext = await loadShopDictionaryContext(db);
     for (const pv of queued) {
       try {
         const result = await transcribeAudioBlob({
@@ -576,11 +577,12 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
         const isWispr = effectiveProvider === 'wisprflow';
         const [{ CloudSttProvider }, uploadMod] = await Promise.all([
           import('@/voice/cloudStt'),
-          isWispr ? import('@/voice/audioUpload') : Promise.resolve(null),
+          // Shop names are sent as recognition hints to every cloud provider.
+          import('@/voice/audioUpload'),
         ]);
         sttRef.current = new CloudSttProvider({
           providerName: effectiveProvider,
-          require16kHzWav: isWispr,
+          require16kHzWav: needsWavUpload(effectiveProvider),
           warmupOnStart: isWispr,
           getDictionaryContext: uploadMod
             ? () => uploadMod.loadShopDictionaryContext(db)
@@ -761,4 +763,9 @@ function isGoogleChrome(): boolean {
     .userAgentData;
   if (uaData?.brands) return uaData.brands.some((b) => b.brand === 'Google Chrome');
   return /Chrome\//.test(navigator.userAgent) && !/Edg\/|OPR\/|Brave/.test(navigator.userAgent);
+}
+
+/** Providers that reject the browser's WebM/Opus recording and need WAV. */
+function needsWavUpload(provider: string | null | undefined): boolean {
+  return provider === 'wisprflow' || provider === 'sarvam';
 }

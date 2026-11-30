@@ -69,7 +69,7 @@ export async function transcribeAudioBlob(
 ): Promise<{ transcript: string; confidence: number }> {
   const require16kHzWav =
     opts.require16kHzWav ??
-    (await getServerSttCapabilities()).sttFileProvider === 'wisprflow';
+    ['wisprflow', 'sarvam'].includes((await getServerSttCapabilities()).sttFileProvider ?? '');
 
   let payloadBlob = opts.audio;
   let filename = 'voice.webm';
@@ -80,8 +80,16 @@ export async function transcribeAudioBlob(
       isWavBuffer(headerSlice) &&
       new DataView(headerSlice.buffer, headerSlice.byteOffset, 44).getUint32(24, true) === 16_000 &&
       new DataView(headerSlice.buffer, headerSlice.byteOffset, 44).getUint16(22, true) === 1;
-    payloadBlob = alreadyWav16k ? opts.audio : await blobTo16kHzWav(opts.audio);
-    filename = 'voice.wav';
+    try {
+      payloadBlob = alreadyWav16k ? opts.audio : await blobTo16kHzWav(opts.audio);
+      filename = 'voice.wav';
+    } catch (err) {
+      // Wispr Flow only takes WAV. Sarvam sniffs compressed audio itself once
+      // the server relabels it, so a browser that cannot decode its own
+      // recording still gets understood instead of losing the command.
+      if ((await getServerSttCapabilities()).sttFileProvider === 'wisprflow') throw err;
+      payloadBlob = opts.audio;
+    }
   }
 
   const formData = new FormData();

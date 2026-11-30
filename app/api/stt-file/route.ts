@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getSpeechLocale } from '@/i18n';
 import type { Lang } from '@/db/types';
 import { clientIp, createRateLimiter } from '@/server/security';
+import { sarvamModeFor } from '@/voice/sarvamMode';
 import {
   WisprAudioFormatError,
   sanitizeDictionaryContext,
@@ -27,6 +28,21 @@ function inferAudioFilename(audio: Blob): string {
   if (mime.includes('mp4') || mime.includes('m4a')) return 'voice.m4a';
   if (mime.includes('ogg')) return 'voice.ogg';
   return 'voice.webm';
+}
+
+// Sarvam validates the MIME type strictly: "audio/webm;codecs=opus" or
+// "audio/ogg; codecs=opus" (WhatsApp notes) are refused even though the
+// formats are supported. Send accepted types as-is (without codec params)
+// and anything else as octet-stream, which Sarvam sniffs itself.
+const SARVAM_MIME = new Set([
+  'audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav', 'audio/wave',
+  'audio/aac', 'audio/x-aac', 'audio/aiff',
+]);
+async function sarvamSafeAudio(audio: Blob): Promise<Blob> {
+  const base = (audio.type || '').split(';')[0].trim().toLowerCase();
+  const type = SARVAM_MIME.has(base) ? base : 'application/octet-stream';
+  if (type === audio.type) return audio;
+  return new Blob([await audio.arrayBuffer()], { type });
 }
 
 function parseDictionaryContextField(raw: FormDataEntryValue | null): string[] {
@@ -147,13 +163,20 @@ export async function POST(req: NextRequest) {
 
     if (provider === 'sarvam') {
       const model = process.env.STT_FILE_MODEL?.trim() || 'saaras:v4';
-      const mode = process.env.STT_FILE_MODE?.trim() || 'codemix';
+      const mode =
+        process.env.STT_FILE_MODE?.trim() ||
+        sarvamModeFor(lang, Boolean(process.env.LLM_API_KEY?.trim()));
       const upstreamForm = new FormData();
-      upstreamForm.append('file', audio, inferAudioFilename(audio));
+      upstreamForm.append('file', await sarvamSafeAudio(audio), inferAudioFilename(audio));
       upstreamForm.append('language_code', getSpeechLocale(lang));
       upstreamForm.append('model', model);
       if (model.startsWith('saaras')) {
         upstreamForm.append('mode', mode);
+      }
+      // Shop customer / item names as recognition hints (saaras:v4, max 50).
+      const keyterms = parseDictionaryContextField(formData.get('dictionaryContext')).slice(0, 50);
+      if (keyterms.length > 0 && model === 'saaras:v4') {
+        upstreamForm.append('keyterms', JSON.stringify(keyterms));
       }
       const res = await fetch('https://api.sarvam.ai/speech-to-text', {
         method: 'POST',
@@ -161,7 +184,11 @@ export async function POST(req: NextRequest) {
         headers: { 'api-subscription-key': apiKey },
         body: upstreamForm,
       });
-      if (!res.ok) throw new Error(`Sarvam STT HTTP ${res.status}`);
+      if (!res.ok) {
+        const detail = (await res.text().catch(() => '')).slice(0, 300);
+        console.warn('Sarvam STT rejected audio', res.status, audio.type, audio.size, detail);
+        throw new Error(`Sarvam STT HTTP ${res.status}`);
+      }
       const json = (await res.json()) as {
         transcript?: string;
         language_code?: string | null;
