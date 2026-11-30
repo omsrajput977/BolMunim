@@ -10,6 +10,7 @@ export interface SttResult {
   confidence: number;
   alternatives: SttAlternative[];
   lang: Lang;
+  detectedLanguage?: string;
 }
 
 export interface SttOptions {

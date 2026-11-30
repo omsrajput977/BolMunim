@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseWithRules } from '@/nlu/ruleParser';
+import { detectUtteranceLang } from '@/nlu/langDetect';
 import type { Customer, Lang } from '@/db/types';
 import { resolveCustomer } from '@/nlu/resolver';
 import { sarvamModeFor } from '@/voice/sarvamMode';
@@ -421,6 +422,163 @@ describe('everyday Hinglish voice context turns against khata ledger', () => {
     const followSaved = await confirmPendingAction(db, followUp.snapshot, { nowDate: refDate });
     expect(followSaved.didSave).toBe(true);
     expect(getCustomerBalancePaise(await db.ledgerEntries.toArray(), created!.id)).toBe(50000);
+
+    await db.delete();
+  });
+});
+
+describe('utterance language matching, pronoun credit clauses, and hands-free Q&A turns', () => {
+  it('detects Hindi, Hinglish, English, Marathi, Devanagari, and STT-translated Tamil/Kannada', () => {
+    expect(detectUtteranceLang('शर्मा जी के 300 उधार लिखो', 'en')).toBe('hi');
+    expect(detectUtteranceLang('om bhai ne 4kilo cheeni liya hai, 500 rupee dal do', 'en')).toBe('hi');
+    expect(detectUtteranceLang('Add 250 credit for Sharma', 'hi')).toBe('en');
+    expect(detectUtteranceLang('शर्मांचे 300 रुपये उधार लिहा', 'hi')).toBe('mr');
+    expect(detectUtteranceLang('Sharmache 300 udhar liha', 'en')).toBe('mr');
+    expect(detectUtteranceLang('Add 300 credit for Sharma', 'hi', 'ta-IN')).toBe('ta');
+    expect(detectUtteranceLang('Add 300 credit for Sharma', 'hi', 'kn-IN')).toBe('kn');
+    expect(detectUtteranceLang('500', 'hi')).toBe('hi');
+    expect(detectUtteranceLang('500', 'en')).toBe('en');
+  });
+
+  it('parses pronoun credit clauses with items into a single ADD_CREDIT for Om without creating Unke', async () => {
+    const commaParsed = parseWithRules('om bhai ne 4kilo cheeni liya hai, 500 rupee dal do unke khate mein');
+    expect(commaParsed.intents).toHaveLength(1);
+    expect(commaParsed.intents[0].type).toBe('ADD_CREDIT');
+    expect(commaParsed.intents[0].slots.customer).toBe('Om');
+    expect(commaParsed.intents[0].slots.amountPaise).toBe(50000);
+    expect(commaParsed.intents[0].slots.items).toEqual([{ name: 'Cheeni', qty: 4, unit: 'kg' }]);
+
+    const periodParsed = parseWithRules('Om bhai ne 4 kilo cheeni liya. 500 rupee dal do unke khate mein');
+    expect(periodParsed.intents).toHaveLength(1);
+    expect(periodParsed.intents[0].type).toBe('ADD_CREDIT');
+    expect(periodParsed.intents[0].slots.customer).toBe('Om');
+    expect(periodParsed.intents[0].slots.amountPaise).toBe(50000);
+    expect(periodParsed.intents[0].slots.items).toEqual([{ name: 'Cheeni', qty: 4, unit: 'kg' }]);
+
+    const db = new BolMunimDB(`om-pronoun-test-${Date.now()}-${Math.random()}`);
+    const refDate = new Date('2026-04-17T10:30:00+05:30');
+    await seedDatabase(db, refDate);
+    const cheeni = (await db.items.toArray()).find((i) => i.name === 'Cheeni')!;
+    const cheeniBefore = getStockOnHand(await db.stockMovements.toArray(), cheeni.id);
+
+    const first = await processTranscriptTurn(
+      db,
+      createInitialDialogueSnapshot(),
+      'om bhai ne 4kilo cheeni liya hai, 500 rupee dal do unke khate mein',
+      { nowDate: refDate }
+    );
+    expect(first.snapshot.state).toBe('AWAITING_CONFIRM');
+    expect(first.snapshot.replyLang).toBe('hi');
+    expect(first.snapshot.pending?.newEntityName).toBe('Om');
+    expect(first.snapshot.pending?.amountPaise).toBe(50000);
+    expect(first.snapshot.pending?.intent.slots.items).toEqual([{ name: 'Cheeni', qty: 4, unit: 'kg' }]);
+
+    const confirmed = await processTranscriptTurn(db, first.snapshot, 'haan dal do', { nowDate: refDate });
+    expect(confirmed.didSave).toBe(true);
+    expect(confirmed.snapshot.state).toBe('UNDO_WINDOW');
+    expect(confirmed.snapshot.replyLang).toBe('hi');
+
+    const customers = await db.customers.toArray();
+    expect(customers.find((c) => c.name === 'Om')).toBeDefined();
+    expect(customers.find((c) => /unke/i.test(c.name))).toBeUndefined();
+
+    const om = customers.find((c) => c.name === 'Om')!;
+    const omEntries = (await db.ledgerEntries.toArray()).filter((e) => e.customerId === om.id);
+    expect(omEntries).toHaveLength(1);
+    expect(getCustomerBalancePaise(omEntries, om.id)).toBe(50000);
+    expect(getStockOnHand(await db.stockMovements.toArray(), cheeni.id)).toBe((cheeniBefore ?? 0) - 4);
+
+    await db.delete();
+  });
+
+  it('matches reply language to the utterance regardless of shop.language and supports voice-only slot & disambiguation Q&A', async () => {
+    const db = new BolMunimDB(`lang-qna-test-${Date.now()}-${Math.random()}`);
+    const refDate = new Date('2026-04-17T11:00:00+05:30');
+    await seedDatabase(db, refDate);
+
+    // 1. Even when shop.language === 'en', Hindi utterances receive Hindi responses and save via spoken confirmation.
+    const shop = (await db.shops.toArray())[0];
+    await db.shops.update(shop.id, { language: 'en' });
+
+    const hiAsk = await processTranscriptTurn(
+      db,
+      createInitialDialogueSnapshot(),
+      'पांडेजी का 300 उधार लिखो',
+      { nowDate: refDate }
+    );
+    expect(hiAsk.snapshot.state).toBe('AWAITING_CONFIRM');
+    expect(hiAsk.snapshot.replyLang).toBe('hi');
+    expect(hiAsk.speakText).toContain('नया ग्राहक');
+
+    const hiConfirm = await processTranscriptTurn(db, hiAsk.snapshot, 'haan dal do', { nowDate: refDate });
+    expect(hiConfirm.didSave).toBe(true);
+    expect(hiConfirm.snapshot.replyLang).toBe('hi');
+
+    // 2. When shop.language === 'hi', English utterances receive English responses and confirm via spoken English.
+    await db.shops.update(shop.id, { language: 'hi' });
+    const sharma = (await db.customers.toArray()).find((c) => c.name === 'Sharma ji')!;
+    const beforeSharma = getCustomerBalancePaise(await db.ledgerEntries.toArray(), sharma.id);
+
+    const enAsk = await processTranscriptTurn(
+      db,
+      createInitialDialogueSnapshot(),
+      'Add 250 credit for Sharma',
+      { nowDate: refDate }
+    );
+    expect(enAsk.snapshot.state).toBe('AWAITING_CONFIRM');
+    expect(enAsk.snapshot.replyLang).toBe('en');
+    expect(enAsk.speakText).not.toContain('लिखूं');
+
+    const enConfirm = await processTranscriptTurn(db, enAsk.snapshot, 'yes add', { nowDate: refDate });
+    expect(enConfirm.didSave).toBe(true);
+    expect(enConfirm.snapshot.replyLang).toBe('en');
+    expect(getCustomerBalancePaise(await db.ledgerEntries.toArray(), sharma.id)).toBe(beforeSharma + 25000);
+
+    // 3. Spoken Hindi word amount ("पाँच सौ") fills missing amount slot and stays in Hindi.
+    const missingAmt = await processTranscriptTurn(
+      db,
+      createInitialDialogueSnapshot(),
+      'शर्मा जी का उधार लिखो',
+      { nowDate: refDate }
+    );
+    expect(missingAmt.snapshot.state).toBe('AWAITING_SLOT');
+    expect(missingAmt.snapshot.pending?.missingSlot).toBe('amount');
+    expect(missingAmt.snapshot.replyLang).toBe('hi');
+
+    const filledAmt = await processTranscriptTurn(db, missingAmt.snapshot, 'पाँच सौ', { nowDate: refDate });
+    expect(filledAmt.snapshot.state).toBe('AWAITING_CONFIRM');
+    expect(filledAmt.snapshot.replyLang).toBe('hi');
+    expect(filledAmt.snapshot.pending?.amountPaise).toBe(50000);
+
+    // 4. Ambiguous match preserves pending state on unclear replies and resolves on Devanagari "शर्मा जी".
+    await db.customers.add({
+      ...sharma,
+      id: 'cust-sharda-test',
+      name: 'Sharda ji',
+      aliases: ['Sharda'],
+    });
+
+    const ambig = await processTranscriptTurn(
+      db,
+      createInitialDialogueSnapshot(),
+      'Sarda ke 250 udhar likho',
+      { nowDate: refDate }
+    );
+    expect(ambig.snapshot.state).toBe('AWAITING_DISAMBIGUATION');
+    expect(ambig.snapshot.pending).toBeTruthy();
+
+    const unclear = await processTranscriptTurn(
+      db,
+      ambig.snapshot,
+      'kuch bhi samajh nahi aaya',
+      { nowDate: refDate }
+    );
+    expect(unclear.snapshot.state).toBe('AWAITING_DISAMBIGUATION');
+    expect(unclear.snapshot.pending).toEqual(ambig.snapshot.pending);
+
+    const picked = await processTranscriptTurn(db, unclear.snapshot, 'शर्मा जी', { nowDate: refDate });
+    expect(picked.snapshot.state).toBe('AWAITING_CONFIRM');
+    expect(picked.snapshot.pending?.resolvedCustomer?.id).toBe(sharma.id);
 
     await db.delete();
   });

@@ -168,6 +168,7 @@ export class CloudSttProvider implements SttProvider {
                     ? [{ transcript, confidence: res.confidence }]
                     : [],
                   lang: options.lang,
+                  detectedLanguage: res.detectedLanguage,
                 });
               }
             } catch (err) {
@@ -276,6 +277,7 @@ export class CloudSttProvider implements SttProvider {
       confidence: transcript ? res.confidence : 0,
       alternatives: transcript ? [{ transcript, confidence: res.confidence }] : [],
       lang,
+      detectedLanguage: res.detectedLanguage,
     };
   }
 }

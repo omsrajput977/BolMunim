@@ -187,6 +187,10 @@ const STOP_ITEM_WORDS = new Set([
   'naam', 'khate', 'khaate', 'khata', 'khaata', 'hisaab', 'hisab', 'account',
   'mein', 'me', 'main', 'par', 'pe', 'for', 'to', 'in', 'into',
   'customer', 'grahak', 'naya', 'naye', 'new',
+  'unke', 'unka', 'unki', 'unko', 'unhe', 'unse', 'unhone',
+  'inke', 'inka', 'inki', 'inko', 'inhone',
+  'uske', 'uska', 'uski', 'usko', 'usne',
+  'iske', 'iska', 'iski', 'isko', 'apne', 'their', 'his', 'her', 'them',
 ]);
 
 function collectItemNameTokens(
@@ -288,6 +292,11 @@ const NON_NAME_WORDS = new Set([
   'bill', 'kharch', 'kharcha', 'item', 'rate', 'price', 'stock', 'scheme', 'expiry',
   'reminder', 'hisaab', 'hisab', 'write', 'add', 'note', 'put', 'give', 'gave',
   'received', 'got', 'paid', 'please', 'remind',
+  'unke', 'unka', 'unki', 'unko', 'unhe', 'unse', 'unhone',
+  'inke', 'inka', 'inki', 'inko', 'inhone',
+  'uske', 'uska', 'uski', 'usko', 'usne',
+  'iske', 'iska', 'iski', 'isko', 'apne', 'khate', 'khaate', 'khata', 'khaata',
+  'their', 'his', 'her', 'them',
 ]);
 
 const BARE_ITEM_WORDS = new Set([
@@ -366,20 +375,10 @@ function extractLeadingName(norm: string): string | undefined {
   const withoutIntro = stripCustomerIntro(norm);
   const m = withoutIntro.match(/^([a-z][a-z\s.]{1,40}?)\s+(?:rs\s+)?\d/);
   if (!m) return undefined;
-  const candidate = m[1]
-    .replace(LEADING_CUSTOMER_ACTION_PREFIX_RE, ' ')
-    .replace(/\b(aaj|kal|abhi|ek|naya|naye|new|customer|grahak)\b/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (
-    !candidate ||
-    /^(kiska|kisko|kis|kaun|kya|kitna|din|aaj|ghar|is|sabse|maine|humne|hum|main)$/.test(
-      candidate
-    )
-  ) {
-    return undefined;
-  }
-  return titleCaseName(candidate);
+  const candidate = cleanCandidateCustomer(m[1]);
+  if (!candidate) return undefined;
+  if (/^(maine|humne|hum|main)$/i.test(candidate)) return undefined;
+  return candidate;
 }
 
 function extractCreditCustomer(
@@ -499,7 +498,7 @@ function parseSingleClause(
 
   // 1. Short confirmation / control utterances
   if (
-    /^(haan|ha|han|yes|yes please|haan ji|han ji|ji haan|ji han|sahi|sahi hai|bilkul sahi|theek hai|thik hai|ok|okay|bilkul|kar do|karo|haan karo|kar dijiye|likh do|likho|likh dijiye|haan likh do|haan likho|haan ji likho|ho|hoy|ho ji|chalega|save karo|save)$/.test(
+    /^(haan|ha|haa|han|hanji|yes|yes please|yes add|add|add it|add karo|jaan|haan ji|han ji|ji haan|ji han|sahi|sahi hai|bilkul sahi|theek hai|thik hai|theek|thik|ok|okay|bilkul|kar do|karo|haan karo|haan add karo|kar dijiye|likh do|likho|likh dijiye|haan likh do|haan likho|haan ji likho|dalo|daalo|haan dalo|haan daalo|jodo|haan jodo|ho|hoy|ho ji|chalega|save karo|save|save it|confirm)$/.test(
       norm
     )
   ) {
@@ -1103,9 +1102,8 @@ function parseSingleClause(
     );
   const isDeferredOrAccount =
     /\bbaad (?:mein|me|main)\b.*\b(?:denge|dega|degi|dunga|de denge|chukayenge)\b/.test(norm) ||
-    /\b(?:khate|khaate|khata|khaata|hisaab|hisab) (?:mein|me|main)\b.*\b(?:add|jodo|jod|likho|likh|daalo|dalo|chadhao|chadha)\b/.test(
-      norm
-    );
+    (/\b(?:khate|khaate|khata|khaata|hisaab|hisab)\s+(?:mein|me|main)\b/.test(norm) &&
+      hasCreditVerb);
   const isCreditByTake =
     (/\b(?:liye|liya|li|lie|(?:leke|lekar|lege|le)\s*(?:gaye|gayi|gaya|gae|liye|liya|ja)|(?:saman|saaman)\s+(?:liya|liye|gaye|gayi|gaya)|uthaya|uthaye|uthaaya)\b/.test(
       norm
@@ -1119,16 +1117,24 @@ function parseSingleClause(
       extractLeadingName(norm);
 
     if (isDeferredOrAccount || isCreditByTake) {
-      const conf = isCreditByTake ? (customer ? 0.92 : 0.78) : 0.9;
+      const conf = isCreditByTake ? (customer ? 0.92 : 0.78) : customer ? 0.9 : 0.78;
       const built = buildAddCreditIntent(rawTranscript, norm, customer, conf);
       const hasSaman = isCreditByTake && /\b(saman|saaman)\b/.test(norm);
-      if ((customer || hasSaman) && built.amt !== undefined) {
+      if (
+        (customer && (built.amt !== undefined || built.items.length > 0)) ||
+        (hasSaman && built.amt !== undefined) ||
+        (isDeferredOrAccount && built.amt !== undefined && built.amt > 0)
+      ) {
         return built.intent;
       }
     }
 
-    if (!hasPaymentVerb && hasCreditVerb && customer) {
-      const built = buildAddCreditIntent(rawTranscript, norm, customer, 0.91);
+    if (
+      !hasPaymentVerb &&
+      hasCreditVerb &&
+      !/\b(?:bika|bike|bikri|sale|becha|bechi|order|stock|rate|price|kiska|kitna)\b/.test(norm)
+    ) {
+      const built = buildAddCreditIntent(rawTranscript, norm, customer, customer ? 0.91 : 0.78);
       if (built.items.length === 0 && built.amt !== undefined && built.amt > 0) {
         return built.intent;
       }
@@ -1233,6 +1239,58 @@ export function splitIntoClauses(normalized: string): string[] {
   return clauses.filter(Boolean);
 }
 
+const PRONOUN_REF_RE =
+  /\b(?:unke|unka|unki|unko|unhe|uske|uska|uski|usko|inke|inka|inki|inko|their|his|her|them)\b/;
+
+/**
+ * Combines follow-up pronoun clauses ("Om bhai ne 4 kilo cheeni liya. 500 rupee
+ * dal do unke khate mein.") into the preceding customer's entry instead of asking
+ * for a customer a second time.
+ */
+function mergePronounCreditClauses(
+  clauses: string[],
+  parsedPairs: { clause: string; intent: Intent }[]
+): Intent[] {
+  const merged: Intent[] = [];
+  for (const { clause, intent } of parsedPairs) {
+    const prev = merged[merged.length - 1];
+    if (
+      prev &&
+      prev.type === 'ADD_CREDIT' &&
+      prev.slots.customer &&
+      intent.type === 'ADD_CREDIT' &&
+      !intent.slots.customer
+    ) {
+      const prevHasAmount =
+        typeof prev.slots.amountPaise === 'number' && prev.slots.amountPaise > 0;
+      const currHasAmount =
+        typeof intent.slots.amountPaise === 'number' && intent.slots.amountPaise > 0;
+      if (!prevHasAmount && currHasAmount) {
+        merged[merged.length - 1] = {
+          ...prev,
+          confidence: Math.max(prev.confidence, 0.92),
+          slots: {
+            ...prev.slots,
+            amountPaise: intent.slots.amountPaise,
+            items: prev.slots.items ?? intent.slots.items,
+          },
+        };
+        continue;
+      }
+      if (PRONOUN_REF_RE.test(clause) || clauses.length > 1) {
+        merged.push({
+          ...intent,
+          confidence: Math.max(intent.confidence, 0.9),
+          slots: { ...intent.slots, customer: prev.slots.customer },
+        });
+        continue;
+      }
+    }
+    merged.push(intent);
+  }
+  return merged;
+}
+
 /**
  * Deterministic rule parser (fast path + offline fallback).
  */
@@ -1255,14 +1313,16 @@ export function parseWithRules(
   // Check if utterance has two distinct clauses (e.g. a sale + a credit in one sentence)
   const splitCandidates = splitIntoClauses(normalized);
 
-  const intents: Intent[] = [];
+  let intents: Intent[] = [];
   if (splitCandidates.length > 1) {
+    const parsedPairs: { clause: string; intent: Intent }[] = [];
     for (const part of splitCandidates) {
       const intent = parseSingleClause(transcript, part, context);
       if (intent && intent.type !== 'UNKNOWN') {
-        intents.push(intent);
+        parsedPairs.push({ clause: part, intent });
       }
     }
+    intents = mergePronounCreditClauses(splitCandidates, parsedPairs);
   }
 
   if (intents.length === 0) {

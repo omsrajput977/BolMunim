@@ -45,9 +45,16 @@ interface VoiceContextValue {
   setDebugOpen: (open: boolean) => void;
   pauseAwaitTimer: () => void;
   resumeAwaitTimer: () => void;
-  startListening: (keepListening?: boolean) => Promise<void>;
+  startListening: (
+    keepListening?: boolean,
+    opts?: { isFollowUp?: boolean; langOverride?: Lang }
+  ) => Promise<void>;
   stopListening: () => void;
-  submitTranscript: (transcript: string, source?: VoiceLog['source']) => Promise<void>;
+  submitTranscript: (
+    transcript: string,
+    source?: VoiceLog['source'],
+    opts?: { detectedLanguage?: string }
+  ) => Promise<void>;
   confirmCurrent: (overrideAmountPaise?: number) => Promise<void>;
   cancelCurrent: () => Promise<void>;
   pickDisambiguation: (opt: DisambiguateOption) => Promise<void>;
@@ -97,6 +104,16 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
   const awaitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const undoTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const editingPausedRef = useRef(false);
+  const turnSeqRef = useRef(0);
+  const listenSeqRef = useRef(0);
+  const voiceSessionActiveRef = useRef(false);
+  const followUpNoSpeechCountRef = useRef(0);
+  const startListeningRef = useRef<
+    (
+      keepListening?: boolean,
+      opts?: { isFollowUp?: boolean; langOverride?: Lang }
+    ) => Promise<void>
+  >(async () => {});
 
   const processQueuedOfflineVoices = useCallback(async () => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
@@ -170,8 +187,11 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('offline', handleOffline);
 
     return () => {
+      turnSeqRef.current += 1;
+      listenSeqRef.current += 1;
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      sttRef.current?.abort();
       ttsRef.current?.stop();
       if (awaitTimeoutRef.current) clearTimeout(awaitTimeoutRef.current);
       if (undoTimeoutRef.current) clearTimeout(undoTimeoutRef.current);
@@ -284,7 +304,14 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
     [db]
   );
 
-  // 8-second silence auto-cancel on AWAITING_* states (Section 6.2)
+  const abortListeningSilently = useCallback(() => {
+    listenSeqRef.current += 1;
+    sttRef.current?.abort();
+    setIsListening(false);
+    setLiveTranscript('');
+  }, []);
+
+  // Grace silence auto-cancel on AWAITING_* states after speech + auto-listen settle
   const scheduleAwaitTimeout = useCallback(
     (nextState: DialogueSnapshot['state']) => {
       clearAwaitTimer();
@@ -302,26 +329,32 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
             cur.state === 'AWAITING_DISAMBIGUATION' ||
             cur.state === 'AWAITING_SLOT'
           ) {
+            voiceSessionActiveRef.current = false;
+            abortListeningSilently();
             const meta = await getActiveShopMeta();
-            const cancelText = t(meta.lang, 'replies.timeout_cancel');
+            const cancelLang = cur.replyLang ?? meta.lang;
+            const cancelText = t(cancelLang, 'replies.timeout_cancel');
             setSnapshot((prev) => ({
               ...prev,
               state: 'IDLE',
               pending: null,
               lastSpokenText: cancelText,
             }));
-            await speakText(cancelText, meta.lang);
+            await speakText(cancelText, cancelLang);
           }
-        }, 8000);
+        }, 12_000);
       }
     },
-    [clearAwaitTimer, getActiveShopMeta, speakText]
+    [abortListeningSilently, clearAwaitTimer, getActiveShopMeta, speakText]
   );
 
   const pauseAwaitTimer = useCallback(() => {
     editingPausedRef.current = true;
+    turnSeqRef.current += 1;
+    voiceSessionActiveRef.current = false;
+    abortListeningSilently();
     clearAwaitTimer();
-  }, [clearAwaitTimer]);
+  }, [abortListeningSilently, clearAwaitTimer]);
 
   const resumeAwaitTimer = useCallback(() => {
     editingPausedRef.current = false;
@@ -333,13 +366,16 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       setDebugOpenState(open);
       if (open) {
         editingPausedRef.current = true;
+        turnSeqRef.current += 1;
+        voiceSessionActiveRef.current = false;
+        abortListeningSilently();
         clearAwaitTimer();
       } else {
         editingPausedRef.current = false;
         scheduleAwaitTimeout(snapshotRef.current.state);
       }
     },
-    [clearAwaitTimer, scheduleAwaitTimeout]
+    [abortListeningSilently, clearAwaitTimer, scheduleAwaitTimeout]
   );
 
   // 10-second Undo window timer
@@ -352,10 +388,87 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
     }, 10000);
   }, [clearUndoTimer]);
 
+  const finishDialogueTurn = useCallback(
+    async (
+      res: Awaited<ReturnType<typeof processTranscriptTurn>>,
+      fallbackLang: Lang,
+      myTurn: number,
+      allowAutoListen: boolean
+    ) => {
+      if (res.recentSave) {
+        recentSaveRef.current = res.recentSave;
+      }
+
+      setSnapshot(res.snapshot);
+      if (res.didSave) {
+        playSuccessChime();
+        if (res.snapshot.state === 'UNDO_WINDOW') {
+          scheduleUndoWindowTimeout();
+        }
+        if (typeof navigator !== 'undefined' && navigator.onLine) {
+          runSyncCycle(db).catch(() => undefined);
+        }
+      }
+
+      if (res.navigateTo) {
+        router.push(res.navigateTo);
+      }
+
+      const turnLang = res.snapshot.replyLang ?? fallbackLang;
+      const toSpeak = await withDailyAlert(res.speakText, res.snapshot.state, turnLang);
+      if (toSpeak && myTurn === turnSeqRef.current) {
+        await speakText(toSpeak, turnLang);
+      }
+      if (myTurn !== turnSeqRef.current) return;
+
+      const isAwaiting =
+        res.snapshot.state === 'AWAITING_CONFIRM' ||
+        res.snapshot.state === 'AWAITING_DISAMBIGUATION' ||
+        res.snapshot.state === 'AWAITING_SLOT';
+
+      if (!isAwaiting) {
+        voiceSessionActiveRef.current = false;
+        followUpNoSpeechCountRef.current = 0;
+        return;
+      }
+
+      if (
+        allowAutoListen &&
+        voiceSessionActiveRef.current &&
+        !editingPausedRef.current &&
+        followUpNoSpeechCountRef.current < 2 &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
+        await new Promise((r) => setTimeout(r, 160));
+        if (myTurn !== turnSeqRef.current || editingPausedRef.current) return;
+        await startListeningRef.current(false, {
+          isFollowUp: true,
+          langOverride: turnLang,
+        });
+        return;
+      }
+
+      scheduleAwaitTimeout(res.snapshot.state);
+    },
+    [db, router, scheduleAwaitTimeout, scheduleUndoWindowTimeout, speakText, withDailyAlert]
+  );
+
   const submitTranscript = useCallback(
-    async (transcript: string, source: VoiceLog['source'] = 'debug_input') => {
+    async (
+      transcript: string,
+      source: VoiceLog['source'] = 'debug_input',
+      opts?: { detectedLanguage?: string }
+    ) => {
       const cleaned = transcript.trim();
       if (!cleaned) return;
+
+      const myTurn = ++turnSeqRef.current;
+      if (source === 'mic') {
+        voiceSessionActiveRef.current = true;
+      } else {
+        voiceSessionActiveRef.current = false;
+        abortListeningSilently();
+      }
 
       ttsRef.current?.unlock();
       editingPausedRef.current = false;
@@ -364,149 +477,122 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       setVoiceErrorDetail(null);
       const meta = await getActiveShopMeta();
 
+      const prevSnap = snapshotRef.current;
+      const changedPending =
+        prevSnap.state + ':' + (prevSnap.pending?.readBackText ?? '');
       setSnapshot((prev) => ({ ...prev, state: 'PROCESSING' }));
 
-      const res = await processTranscriptTurn(db, snapshotRef.current, cleaned, {
+      const res = await processTranscriptTurn(db, prevSnap, cleaned, {
         source,
         enteredBy: meta.enteredBy,
         recentSave: recentSaveRef.current,
+        detectedLanguage: opts?.detectedLanguage,
       });
 
-      if (res.recentSave) {
-        recentSaveRef.current = res.recentSave;
+      const nextPendingSig =
+        res.snapshot.state + ':' + (res.snapshot.pending?.readBackText ?? '');
+      if (nextPendingSig !== changedPending) {
+        followUpNoSpeechCountRef.current = 0;
+      } else if (res.snapshot.state.startsWith('AWAITING_')) {
+        followUpNoSpeechCountRef.current += 1;
       }
 
-      setSnapshot(res.snapshot);
-      if (res.didSave) {
-        playSuccessChime();
-        if (res.snapshot.state === 'UNDO_WINDOW') {
-          scheduleUndoWindowTimeout();
-        }
-        if (typeof navigator !== 'undefined' && navigator.onLine) {
-          runSyncCycle(db).catch(() => undefined);
-        }
-      }
-
-      scheduleAwaitTimeout(res.snapshot.state);
-
-      if (res.navigateTo) {
-        router.push(res.navigateTo);
-      }
-
-      const toSpeak = await withDailyAlert(res.speakText, res.snapshot.state, meta.lang);
-      if (toSpeak) {
-        await speakText(toSpeak);
-      }
+      if (myTurn !== turnSeqRef.current) return;
+      await finishDialogueTurn(res, meta.lang, myTurn, source === 'mic');
     },
-    [
-      clearAwaitTimer,
-      db,
-      getActiveShopMeta,
-      router,
-      scheduleAwaitTimeout,
-      scheduleUndoWindowTimeout,
-      speakText,
-      withDailyAlert,
-    ]
+    [abortListeningSilently, clearAwaitTimer, db, finishDialogueTurn, getActiveShopMeta]
   );
 
   const confirmCurrent = useCallback(
     async (overrideAmountPaise?: number) => {
+      const myTurn = ++turnSeqRef.current;
+      voiceSessionActiveRef.current = false;
+      followUpNoSpeechCountRef.current = 0;
+      abortListeningSilently();
       ttsRef.current?.unlock();
       editingPausedRef.current = false;
       clearAwaitTimer();
       setVoiceErrorDetail(null);
       const meta = await getActiveShopMeta();
+      const activeLang = snapshotRef.current.replyLang ?? meta.lang;
       const res = await confirmPendingAction(db, snapshotRef.current, {
         enteredBy: meta.enteredBy,
-        lang: meta.lang,
+        lang: activeLang,
         overrideAmountPaise,
       });
-      if (res.recentSave) {
-        recentSaveRef.current = res.recentSave;
-      }
-      setSnapshot(res.snapshot);
-      if (res.didSave) {
-        playSuccessChime();
-        if (res.snapshot.state === 'UNDO_WINDOW') {
-          scheduleUndoWindowTimeout();
-        }
-        if (typeof navigator !== 'undefined' && navigator.onLine) {
-          runSyncCycle(db).catch(() => undefined);
-        }
-      }
-      scheduleAwaitTimeout(res.snapshot.state);
-      if (res.navigateTo) {
-        router.push(res.navigateTo);
-      }
-      const toSpeak = await withDailyAlert(res.speakText, res.snapshot.state, meta.lang);
-      if (toSpeak) {
-        await speakText(toSpeak, meta.lang);
-      }
+      if (myTurn !== turnSeqRef.current) return;
+      await finishDialogueTurn(res, activeLang, myTurn, false);
     },
-    [
-      clearAwaitTimer,
-      db,
-      getActiveShopMeta,
-      router,
-      scheduleAwaitTimeout,
-      scheduleUndoWindowTimeout,
-      speakText,
-      withDailyAlert,
-    ]
+    [abortListeningSilently, clearAwaitTimer, db, finishDialogueTurn, getActiveShopMeta]
   );
 
   const cancelCurrent = useCallback(async () => {
+    const myTurn = ++turnSeqRef.current;
+    voiceSessionActiveRef.current = false;
+    followUpNoSpeechCountRef.current = 0;
+    abortListeningSilently();
     ttsRef.current?.unlock();
     editingPausedRef.current = false;
     clearAwaitTimer();
     const meta = await getActiveShopMeta();
-    const reply = t(meta.lang, 'replies.cancelled');
+    const activeLang = snapshotRef.current.replyLang ?? meta.lang;
+    const reply = t(activeLang, 'replies.cancelled');
     setSnapshot((prev) => ({
       ...prev,
+      replyLang: activeLang,
       state: 'IDLE',
       pending: null,
       lastSpokenText: reply,
     }));
-    await speakText(reply, meta.lang);
-  }, [clearAwaitTimer, getActiveShopMeta, speakText]);
+    if (myTurn === turnSeqRef.current) {
+      await speakText(reply, activeLang);
+    }
+  }, [abortListeningSilently, clearAwaitTimer, getActiveShopMeta, speakText]);
 
   const pickDisambiguation = useCallback(
     async (opt: DisambiguateOption) => {
+      const myTurn = ++turnSeqRef.current;
+      voiceSessionActiveRef.current = false;
+      followUpNoSpeechCountRef.current = 0;
+      abortListeningSilently();
       ttsRef.current?.unlock();
       editingPausedRef.current = false;
       clearAwaitTimer();
       setVoiceErrorDetail(null);
       const meta = await getActiveShopMeta();
+      const activeLang = snapshotRef.current.replyLang ?? meta.lang;
       const res = await selectDisambiguationOption(db, snapshotRef.current, opt, {
         enteredBy: meta.enteredBy,
+        lang: activeLang,
       });
-      setSnapshot(res.snapshot);
-      scheduleAwaitTimeout(res.snapshot.state);
-      if (res.speakText) {
-        await speakText(res.speakText, meta.lang);
-      }
+      if (myTurn !== turnSeqRef.current) return;
+      await finishDialogueTurn(res, activeLang, myTurn, false);
     },
-    [clearAwaitTimer, db, getActiveShopMeta, scheduleAwaitTimeout, speakText]
+    [abortListeningSilently, clearAwaitTimer, db, finishDialogueTurn, getActiveShopMeta]
   );
 
   const triggerUndo = useCallback(async () => {
+    ++turnSeqRef.current;
+    voiceSessionActiveRef.current = false;
+    abortListeningSilently();
     ttsRef.current?.unlock();
     clearUndoTimer();
     const groupId = snapshotRef.current.lastSavedGroupId;
     if (!groupId) return;
     const meta = await getActiveShopMeta();
+    const activeLang = snapshotRef.current.replyLang ?? meta.lang;
     await reverseLedgerGroup(db, groupId, meta.enteredBy, 'Undo button');
-    const reply = t(meta.lang, 'replies.undo_done');
+    const reply = t(activeLang, 'replies.undo_done');
     setSnapshot((prev) => ({
       ...prev,
+      replyLang: activeLang,
       state: 'IDLE',
       lastSavedGroupId: null,
       lastSavedSummary: null,
       lastSpokenText: reply,
     }));
-    await speakText(reply, meta.lang);
-  }, [clearUndoTimer, db, getActiveShopMeta, speakText]);
+    await speakText(reply, activeLang);
+  }, [abortListeningSilently, clearUndoTimer, db, getActiveShopMeta, speakText]);
 
   const recordOfflineAudio = useCallback(
     async (lang: Lang) => {
@@ -558,17 +644,31 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const startListening = useCallback(
-    async (keepListening = false) => {
-      // Barge-in: immediately stop speaking and unlock audio on user tap
-      ttsRef.current?.stop();
-      ttsRef.current?.unlock();
+    async (
+      keepListening = false,
+      opts?: { isFollowUp?: boolean; langOverride?: Lang }
+    ) => {
+      const isFollowUp = Boolean(opts?.isFollowUp);
+      if (!isFollowUp) {
+        // Barge-in: immediately stop speaking and start a fresh voice turn on tap
+        turnSeqRef.current += 1;
+        followUpNoSpeechCountRef.current = 0;
+        ttsRef.current?.stop();
+        ttsRef.current?.unlock();
+      }
+      const myListenSeq = ++listenSeqRef.current;
       clearAwaitTimer();
       setVoiceErrorDetail(null);
 
       const meta = await getActiveShopMeta();
+      const listenLang: Lang =
+        opts?.langOverride ??
+        (snapshotRef.current.state.startsWith('AWAITING_')
+          ? (snapshotRef.current.replyLang ?? meta.lang)
+          : meta.lang);
 
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        await recordOfflineAudio(meta.lang);
+        await recordOfflineAudio(listenLang);
         return;
       }
 
@@ -576,6 +676,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       if (engine === 'auto' && healthPromiseRef.current) {
         await healthPromiseRef.current;
       }
+      if (myListenSeq !== listenSeqRef.current) return;
       const serverProvider = healthSttRef.current.sttFileProvider;
       const useCloudStt =
         engine === 'cloud' ||
@@ -594,6 +695,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
           // Shop names are sent as recognition hints to every cloud provider.
           import('@/voice/audioUpload'),
         ]);
+        if (myListenSeq !== listenSeqRef.current) return;
         sttRef.current = new CloudSttProvider({
           providerName: effectiveProvider,
           require16kHzWav: needsWavUpload(effectiveProvider),
@@ -615,27 +717,36 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       let heardInterim = '';
       setLiveTranscript('');
       setIsListening(true);
-      setSnapshot((prev) => ({ ...prev, state: 'LISTENING' }));
+      setSnapshot((prev) =>
+        prev.state.startsWith('AWAITING_') ? prev : { ...prev, state: 'LISTENING' }
+      );
 
       try {
         const result = await sttRef.current.start({
-          lang: meta.lang,
+          lang: listenLang,
           keepListening,
+          silenceTimeoutMs: isFollowUp ? 1400 : undefined,
+          maxDurationMs: isFollowUp ? 9000 : undefined,
           onInterim: (txt) => {
             heardInterim = txt;
             setLiveTranscript(txt);
           },
         });
+        if (myListenSeq !== listenSeqRef.current) return;
         setIsListening(false);
-        const best = pickBestAlternative(result, meta.lang);
+        const best = pickBestAlternative(result, listenLang);
         if (best.trim()) {
-          await submitTranscript(best, 'mic');
+          await submitTranscript(best, 'mic', {
+            detectedLanguage: result.detectedLanguage,
+          });
+        } else if (isFollowUp && snapshotRef.current.state.startsWith('AWAITING_')) {
+          scheduleAwaitTimeout(snapshotRef.current.state);
         } else {
           if (heardInterim.trim()) {
             setLastTranscript(heardInterim.trim());
           }
-          const msg = t(meta.lang, 'replies.unclear');
-          setVoiceErrorDetail(t(meta.lang, 'mic_errors.no_speech'));
+          const msg = t(listenLang, 'replies.unclear');
+          setVoiceErrorDetail(t(listenLang, 'mic_errors.no_speech'));
           setSnapshot((prev) => {
             const nextErr = prev.consecutiveErrors + 1;
             return {
@@ -646,11 +757,26 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
               showQuickEntry: nextErr >= 2 ? true : prev.showQuickEntry,
             };
           });
-          await speakText(msg, meta.lang);
+          await speakText(msg, listenLang);
         }
       } catch (err) {
+        if (myListenSeq !== listenSeqRef.current) return;
         setIsListening(false);
         const code = err instanceof SttError ? err.code : 'unknown';
+        if (code === 'aborted') {
+          if (snapshotRef.current.state.startsWith('AWAITING_')) {
+            scheduleAwaitTimeout(snapshotRef.current.state);
+          }
+          return;
+        }
+        if (
+          isFollowUp &&
+          code === 'no-speech' &&
+          snapshotRef.current.state.startsWith('AWAITING_')
+        ) {
+          scheduleAwaitTimeout(snapshotRef.current.state);
+          return;
+        }
         const errorKey =
           code === 'not-allowed' || code === 'service-not-allowed'
             ? 'blocked'
@@ -672,10 +798,10 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
             ? err.message
             : code === 'network' && sttRef.current?.name === 'web-speech' && !isGoogleChrome()
               ? // Chromium, Brave, Edge-on-Linux etc. expose the API but have no speech service.
-                t(meta.lang, 'mic_errors.unsupported')
-              : t(meta.lang, `mic_errors.${errorKey}`);
+                t(listenLang, 'mic_errors.unsupported')
+              : t(listenLang, `mic_errors.${errorKey}`);
         setVoiceErrorDetail(detail);
-        const msg = t(meta.lang, 'replies.unclear');
+        const msg = t(listenLang, 'replies.unclear');
         setSnapshot((prev) => {
           const nextErr = prev.consecutiveErrors + 1;
           return {
@@ -687,7 +813,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
           };
         });
         if (code !== 'not-allowed' && code !== 'service-not-allowed') {
-          void speakText(msg, meta.lang);
+          void speakText(msg, listenLang);
         }
       }
     },
@@ -696,11 +822,14 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       db,
       getActiveShopMeta,
       recordOfflineAudio,
+      scheduleAwaitTimeout,
       setDebugOpen,
       speakText,
       submitTranscript,
     ]
   );
+
+  startListeningRef.current = startListening;
 
   const stopListening = useCallback(() => {
     sttRef.current?.stop();
