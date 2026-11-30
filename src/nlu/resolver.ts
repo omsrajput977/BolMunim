@@ -222,8 +222,14 @@ function resolveGeneric<T extends { id: string; name: string; aliases?: string[]
   const top = scored[0];
   const second = scored[1];
 
-  // Disambiguate when two candidates are within 0.1 of each other (and second is plausible)
-  if (second && second.score >= MATCH_THRESHOLD && top.score - second.score <= 0.1) {
+  // Disambiguate when two candidates are within 0.1 of each other (and second is plausible),
+  // unless the top match is exact while the runner-up is only a fuzzy neighbor.
+  if (
+    second &&
+    second.score >= MATCH_THRESHOLD &&
+    top.score - second.score <= 0.1 &&
+    !(top.score >= 0.999 && second.score < 0.999)
+  ) {
     const closeCandidates = scored
       .filter((c) => top.score - c.score <= 0.1 && c.score >= MATCH_THRESHOLD)
       .slice(0, 3);

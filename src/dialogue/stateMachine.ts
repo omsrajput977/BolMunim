@@ -239,6 +239,18 @@ function matchDisambiguationChoice(
   return bestScore >= 0.72 ? bestOpt : undefined;
 }
 
+function resolveSelectedOrFuzzyCustomer(
+  rawCustomer: string,
+  customers: Customer[],
+  selectedEntity?: DisambiguateOption
+) {
+  if (selectedEntity?.entityType === 'customer') {
+    const exact = customers.find((c) => c.id === selectedEntity.id);
+    if (exact) return { status: 'matched' as const, entity: exact, score: 1 };
+  }
+  return resolveCustomer(rawCustomer, customers);
+}
+
 export async function processTranscriptTurn(
   db: BolMunimDB,
   prev: DialogueSnapshot,
@@ -814,6 +826,7 @@ async function prepareIntentForDialogue(
     source: VoiceLog['source'];
     recentSave?: RecentSaveTracker | null;
     remainingIntents?: Intent[];
+    selectedEntity?: DisambiguateOption;
   }
 ): Promise<{
   snapshot: DialogueSnapshot;
@@ -873,7 +886,7 @@ async function prepareIntentForDialogue(
       };
     }
 
-    const res = resolveCustomer(rawCustomer, customers);
+    const res = resolveSelectedOrFuzzyCustomer(rawCustomer, customers, ctx.selectedEntity);
     if (res.status === 'ambiguous') {
       const opts = res.candidates.slice(0, 2);
       const reply = t(lang, 'replies.disambiguate', {
@@ -1545,7 +1558,7 @@ async function prepareIntentForDialogue(
       };
     }
 
-    const res = resolveCustomer(rawCustomer, customers);
+    const res = resolveSelectedOrFuzzyCustomer(rawCustomer, customers, ctx.selectedEntity);
     if (res.status === 'ambiguous') {
       const opts = res.candidates.slice(0, 3);
       const reply = t(lang, 'replies.disambiguate', {
@@ -2747,5 +2760,6 @@ export async function selectDisambiguationOption(
     enteredBy: opts.enteredBy ?? 'owner',
     nowDate,
     source: prev.pending.source,
+    selectedEntity: option,
   });
 }
