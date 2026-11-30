@@ -62,6 +62,17 @@ export default function HelpPage() {
       <div>
         <h2 className="text-[28px] font-bold">{t(lang, 'nav.help')}</h2>
         <p className="text-base text-ink/80 mt-1">{t(lang, 'tagline')}</p>
+        <button
+          type="button"
+          data-testid="help-watch-tour-btn"
+          onClick={() => void db.appMeta.put({ key: 'tourPending', value: true })}
+          className="mt-3 w-full min-h-[52px] rounded-2xl bg-ink text-paper font-bold text-base inline-flex items-center justify-center gap-2 shadow-md"
+        >
+          <svg viewBox="0 0 24 24" className="w-5 h-5" fill="currentColor" aria-hidden="true">
+            <path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z" />
+          </svg>
+          {t(lang, 'home.watch_tour')}
+        </button>
       </div>
 
       {DEMO_GROUPS.map((group) => (

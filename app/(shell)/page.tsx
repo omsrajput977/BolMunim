@@ -19,7 +19,7 @@ import { t } from '@/i18n';
 import { entrySubtitle, entryTitle } from '@/i18n/labels';
 import { TrustBadge } from '@/ui/TrustBadge';
 import { useVoice } from '@/ui/VoiceContext';
-import { CheckCircleIcon } from '@/ui/Icons';
+import { CheckCircleIcon, MicIcon } from '@/ui/Icons';
 
 export default function HomePage() {
   const db = getDb();
@@ -107,6 +107,8 @@ export default function HomePage() {
     })
     .sort((a, b) => b.balance - a.balance);
 
+  const isEmptyShop = customers.length === 0 && ledger.length === 0;
+
   const activeProfileId =
     typeof activeProfileMeta?.value === 'string' ? activeProfileMeta.value : 'owner';
 
@@ -119,11 +121,11 @@ export default function HomePage() {
   return (
     <div className="divide-y divide-rule">
       {(lowStockCount > 0 || expiringCount > 0 || overdueCount > 0 || licenseCount > 0) && (
-        <section aria-label="Shop alerts" className="px-4 py-2.5 flex gap-2 overflow-x-auto bg-white">
+        <section aria-label="Shop alerts" className="px-4 py-2.5 flex gap-2 overflow-x-auto no-scrollbar bg-white">
           {overdueCount > 0 && (
             <Link
               href="/vasooli"
-              className="min-h-[44px] px-3 rounded-bahi bg-red-50 border border-bad/40 text-bad text-sm font-bold inline-flex items-center shrink-0"
+              className="min-h-[40px] px-3.5 rounded-full bg-red-50 border border-bad/40 text-bad text-sm font-bold inline-flex items-center shrink-0"
             >
               {t(lang, 'home.alerts_overdue', { count: overdueCount })}
             </Link>
@@ -131,7 +133,7 @@ export default function HomePage() {
           {lowStockCount > 0 && (
             <Link
               href="/stock"
-              className="min-h-[44px] px-3 rounded-bahi bg-amber-50 border border-warn/40 text-warn text-sm font-bold inline-flex items-center shrink-0"
+              className="min-h-[40px] px-3.5 rounded-full bg-amber-50 border border-warn/40 text-warn text-sm font-bold inline-flex items-center shrink-0"
             >
               {t(lang, 'home.alerts_low_stock', { count: lowStockCount })}
             </Link>
@@ -139,7 +141,7 @@ export default function HomePage() {
           {expiringCount > 0 && (
             <Link
               href="/stock?tab=expiry"
-              className="min-h-[44px] px-3 rounded-bahi bg-amber-50 border border-warn/40 text-warn text-sm font-bold inline-flex items-center shrink-0"
+              className="min-h-[40px] px-3.5 rounded-full bg-amber-50 border border-warn/40 text-warn text-sm font-bold inline-flex items-center shrink-0"
             >
               {t(lang, 'home.alerts_expiring', { count: expiringCount })}
             </Link>
@@ -147,7 +149,7 @@ export default function HomePage() {
           {licenseCount > 0 && (
             <Link
               href="/hisaab"
-              className="min-h-[44px] px-3 rounded-bahi bg-slate-100 border border-rule text-ink text-sm font-bold inline-flex items-center shrink-0"
+              className="min-h-[40px] px-3.5 rounded-full bg-slate-100 border border-rule text-ink text-sm font-bold inline-flex items-center shrink-0"
             >
               {t(lang, 'home.alerts_license', { count: licenseCount })}
             </Link>
@@ -155,67 +157,109 @@ export default function HomePage() {
         </section>
       )}
 
-      <section className="p-4 grid grid-cols-3 gap-2 bg-paper">
-        <div className="border border-rule rounded-bahi p-2.5 bg-white">
-          <div className="text-xs text-ink/75">{t(lang, 'home.today_sales')}</div>
-          <div className="text-lg font-bold tnum mt-0.5" data-testid="today-sales-total">
-            {formatPaise(todaySales, { lang, nativeDigits })}
+      <section className="px-4 pt-4 pb-3 bg-paper">
+        <div className="grid grid-cols-3 rounded-2xl bg-white border border-rule shadow-sm divide-x divide-rule overflow-hidden">
+          <div className="px-3 py-3">
+            <div className="text-xs text-ink/70 truncate">{t(lang, 'home.today_sales')}</div>
+            <div className="text-lg font-bold tnum mt-0.5 truncate" data-testid="today-sales-total">
+              {formatPaise(todaySales, { lang, nativeDigits })}
+            </div>
+          </div>
+          <div className="px-3 py-3">
+            <div className="text-xs text-ink/70 truncate">{t(lang, 'home.today_credit')}</div>
+            <div className="text-lg font-bold tnum text-bad mt-0.5 truncate" data-testid="today-credit-total">
+              {formatPaise(todayCredit, { lang, nativeDigits })}
+            </div>
+          </div>
+          <div className="px-3 py-3">
+            <div className="text-xs text-ink/70 truncate">{t(lang, 'home.today_collected')}</div>
+            <div className="text-lg font-bold tnum text-ok mt-0.5 truncate" data-testid="today-collected-total">
+              {formatPaise(todayCollected, { lang, nativeDigits })}
+            </div>
           </div>
         </div>
-        <div className="border border-rule rounded-bahi p-2.5 bg-white">
-          <div className="text-xs text-ink/75">{t(lang, 'home.today_credit')}</div>
-          <div className="text-lg font-bold tnum text-bad mt-0.5" data-testid="today-credit-total">
-            {formatPaise(todayCredit, { lang, nativeDigits })}
-          </div>
-        </div>
-        <div className="border border-rule rounded-bahi p-2.5 bg-white">
-          <div className="text-xs text-ink/75">{t(lang, 'home.today_collected')}</div>
-          <div className="text-lg font-bold tnum text-ok mt-0.5" data-testid="today-collected-total">
-            {formatPaise(todayCollected, { lang, nativeDigits })}
-          </div>
+
+        <div className="grid grid-cols-2 gap-2.5 mt-3">
+          <button
+            type="button"
+            data-testid="open-debug-input-btn"
+            onClick={() => setDebugOpen(true)}
+            className="min-h-[52px] px-3 rounded-2xl border border-rule bg-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm active:scale-[0.98] transition-transform"
+          >
+            <KeyboardGlyph />
+            <span className="leading-tight text-left">{t(lang, 'debug.open_button')}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="open-quick-entry-btn"
+            onClick={openQuickEntry}
+            className="min-h-[52px] px-3 rounded-2xl border border-rule bg-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm active:scale-[0.98] transition-transform"
+          >
+            <BoltGlyph />
+            <span className="leading-tight text-left">{t(lang, 'quick_entry.title')}</span>
+          </button>
         </div>
       </section>
 
-      <section className="px-4 py-2.5 flex items-center justify-between gap-2 bg-paper">
-        <button
-          type="button"
-          data-testid="open-debug-input-btn"
-          onClick={() => setDebugOpen(true)}
-          className="min-h-[48px] px-3 rounded-bahi border border-rule bg-white text-sm font-bold"
-        >
-          {t(lang, 'debug.open_button')}
-        </button>
-        <button
-          type="button"
-          data-testid="open-quick-entry-btn"
-          onClick={openQuickEntry}
-          className="min-h-[48px] px-3 rounded-bahi border border-rule bg-white text-sm font-bold"
-        >
-          {t(lang, 'quick_entry.title')}
-        </button>
-      </section>
+      {isEmptyShop && (
+        <section className="px-4 pb-4 bg-paper" data-testid="home-empty-state">
+          <div className="rounded-2xl bg-white border border-rule shadow-sm p-5 relative overflow-hidden">
+            <div
+              aria-hidden="true"
+              className="absolute -right-8 -top-8 w-28 h-28 rounded-full bg-marigold/15"
+            />
+            <span className="relative w-12 h-12 rounded-2xl bg-ink text-paper flex items-center justify-center ring-4 ring-marigold/40">
+              <MicIcon className="w-6 h-6" />
+            </span>
+            <h2 className="relative text-[22px] font-bold mt-3 leading-tight">{t(lang, 'home.empty_title')}</h2>
+            <p className="relative text-base text-ink/75 mt-1.5 leading-snug">{t(lang, 'home.empty_body')}</p>
+            <p className="text-xs font-bold uppercase tracking-wide text-ink/50 mt-4">{t(lang, 'home.empty_try')}</p>
+            <p className="mt-1.5 inline-block rounded-2xl rounded-bl-sm bg-paper border border-rule px-3.5 py-2 font-bold">
+              &ldquo;{t(lang, 'tour.phrase')}&rdquo;
+            </p>
+            <button
+              type="button"
+              data-testid="home-watch-tour-btn"
+              onClick={() => void db.appMeta.put({ key: 'tourPending', value: true })}
+              className="mt-4 w-full min-h-[48px] rounded-xl border-2 border-ink font-bold text-base inline-flex items-center justify-center gap-2"
+            >
+              <PlayGlyph />
+              {t(lang, 'home.watch_tour')}
+            </button>
+          </div>
+        </section>
+      )}
 
+      {!isEmptyShop && (
       <section className="p-4 bg-paper space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-[22px] font-bold">{t(lang, 'tabs.khata')}</h2>
         </div>
+        {customers.length > 0 && (
         <input
           type="search"
           value={customerSearch}
           onChange={(e) => setCustomerSearch(e.target.value)}
           placeholder={t(lang, 'home.search_customer')}
-          className="w-full min-h-[48px] px-3 rounded-bahi border border-rule bg-white text-base"
+          className="w-full min-h-[48px] px-4 rounded-2xl border border-rule bg-white text-base"
         />
+        )}
         <div className="space-y-2">
           {filteredCustomers.map(({ customer, balance, trust }) => (
             <Link
               key={customer.id}
               href={`/customers/${customer.id}`}
               data-testid={`customer-row-${customer.name}`}
-              className="flex items-center justify-between py-2.5 px-3 border border-rule rounded-bahi bg-white"
+              className="flex items-center gap-3 py-3 px-3.5 border border-rule rounded-2xl bg-white shadow-sm active:bg-paper transition-colors"
             >
-              <div className="min-w-0">
-                <div className="font-bold text-lg truncate">{customer.name}</div>
+              <span
+                aria-hidden="true"
+                className="w-11 h-11 shrink-0 rounded-full bg-paper border border-rule flex items-center justify-center font-bold text-lg text-bahi-red"
+              >
+                {customer.name.trim().slice(0, 1).toUpperCase()}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="font-bold text-lg truncate leading-tight">{customer.name}</div>
                 <div className="mt-1">
                   <TrustBadge tier={trust.tier} lang={lang} score={trust.score} />
                 </div>
@@ -227,7 +271,9 @@ export default function HomePage() {
           ))}
         </div>
       </section>
+      )}
 
+      {!isEmptyShop && (
       <section className="p-4">
         <h2 className="text-[22px] font-bold mb-2">{t(lang, 'home.today_entries')}</h2>
         {todayEntries.length === 0 ? (
@@ -298,6 +344,7 @@ export default function HomePage() {
           </div>
         )}
       </section>
+      )}
 
       {selectedEntry && (
         <div
@@ -358,5 +405,30 @@ export default function HomePage() {
         </div>
       )}
     </div>
+  );
+}
+
+function KeyboardGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" className="w-5 h-5 shrink-0" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2" y="6" width="20" height="12" rx="2" />
+      <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10" />
+    </svg>
+  );
+}
+
+function BoltGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" className="w-5 h-5 shrink-0" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" />
+    </svg>
+  );
+}
+
+function PlayGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" className="w-5 h-5" fill="currentColor" aria-hidden="true">
+      <path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z" />
+    </svg>
   );
 }

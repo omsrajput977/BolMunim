@@ -2,7 +2,9 @@ import { test, expect, type Page } from '@playwright/test';
 
 async function completeOnboardingWithDemo(page: Page) {
   await page.goto('/');
-  await page.getByTestId('onboarding-start-btn').click();
+  await page.getByTestId('onboarding-continue-btn').click();
+  await page.getByTestId('onboarding-demo-btn').click();
+  await page.getByTestId('tour-skip-btn').click();
   await expect(page.getByTestId('shop-name-header')).toContainText('Sai Kirana Store');
 }
 
