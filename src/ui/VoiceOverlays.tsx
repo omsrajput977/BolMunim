@@ -180,8 +180,15 @@ export function VoiceOverlays({ lang }: { lang: Lang }) {
             )}
 
             {snapshot.pending.entityName && (
-              <div className="text-[22px] font-bold text-ink">
-                {snapshot.pending.entityName}
+              <div className="flex items-center gap-2">
+                <div className="text-[22px] font-bold text-ink">
+                  {snapshot.pending.entityName}
+                </div>
+                {snapshot.pending.newEntityName && (
+                  <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-warn border border-warn/40">
+                    {t(lang, 'trust.new')}
+                  </span>
+                )}
               </div>
             )}
 

@@ -62,6 +62,7 @@
     "ask_supplier": "कोणत्या पुरवठादाराला?",
     "disambiguate": "{a} की {b}?",
     "new_customer": "नवीन ग्राहक {name}, जोडू का?",
+    "new_customer_action": "नवीन ग्राहक: {action}",
     "new_item": "नवीन वस्तू {name}, जोडू का?",
     "high_amount": "{amount_words} रुपये, बरोबर?",
     "duplicate": "आत्ताच लिहिले होते. पुन्हा लिहू का?",

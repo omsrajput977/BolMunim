@@ -62,6 +62,7 @@
     "ask_supplier": "Which supplier?",
     "disambiguate": "{a} or {b}?",
     "new_customer": "New customer {name}. Add?",
+    "new_customer_action": "New customer: {action}",
     "new_item": "New item {name}. Add?",
     "high_amount": "{amount_words} rupees, correct?",
     "duplicate": "I just saved this. Save again?",

@@ -62,6 +62,7 @@
     "ask_supplier": "எந்த சப்ளையர்?",
     "disambiguate": "{a} அல்லது {b}?",
     "new_customer": "புதிய வாடிக்கையாளர் {name}, சேர்க்கவா?",
+    "new_customer_action": "புதிய வாடிக்கையாளர்: {action}",
     "new_item": "புதிய பொருள் {name}, சேர்க்கவா?",
     "high_amount": "{amount_words} ரூபாய், சரியா?",
     "duplicate": "இப்போதுதான் எழுதினேன். மீண்டும் எழுதவா?",

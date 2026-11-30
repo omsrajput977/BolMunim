@@ -62,6 +62,7 @@
     "ask_supplier": "ಯಾವ ಸಪ್ಲೈಯರ್?",
     "disambiguate": "{a} ಅಥವಾ {b}?",
     "new_customer": "ಹೊಸ ಗ್ರಾಹಕ {name}, ಸೇರಿಸಲೇ?",
+    "new_customer_action": "ಹೊಸ ಗ್ರಾಹಕ: {action}",
     "new_item": "ಹೊಸ ವಸ್ತು {name}, ಸೇರಿಸಲೇ?",
     "high_amount": "{amount_words} ರೂಪಾಯಿ, ಸರಿಯೇ?",
     "duplicate": "ಈಗಷ್ಟೇ ಬರೆದಿದ್ದೆ. ಮತ್ತೆ ಬರೆಯಲೇ?",
