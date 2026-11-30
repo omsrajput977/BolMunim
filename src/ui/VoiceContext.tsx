@@ -651,7 +651,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
         const detail =
           code === 'network' && err instanceof Error && err.message.includes('STT_FILE_API_KEY')
             ? err.message
-            : code === 'network' && !isGoogleChrome()
+            : code === 'network' && sttRef.current?.name === 'web-speech' && !isGoogleChrome()
               ? // Chromium, Brave, Edge-on-Linux etc. expose the API but have no speech service.
                 t(meta.lang, 'mic_errors.unsupported')
               : t(meta.lang, `mic_errors.${errorKey}`);
