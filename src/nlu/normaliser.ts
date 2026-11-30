@@ -175,11 +175,12 @@ export function phoneticKey(raw: string): string {
     .replace(/ee/g, 'i')
     .replace(/oo/g, 'u')
     .replace(/aa/g, 'a')
-    .replace(/w/g, 'v')
-    .replace(/z/g, 'j')
     // Devanagari transliteration vs. how owners typed the name:
     // वर्मा -> "varma" (Verma), गौडा -> "gauda" (Gowda).
+    // Normalize ow/au/ou before w -> v so "gowda" becomes "goda", not "govda".
     .replace(/ow|au|ou/g, 'o')
+    .replace(/w/g, 'v')
+    .replace(/z/g, 'j')
     .replace(/e/g, 'a')
     .replace(/(.)\1+/g, '$1');
 
