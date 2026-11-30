@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseWithRules } from '@/nlu/ruleParser';
 import type { Customer, Lang } from '@/db/types';
 import { resolveCustomer } from '@/nlu/resolver';
+import { sarvamModeFor } from '@/voice/sarvamMode';
 
 /**
  * What browsers actually hand us. Chrome's hi-IN / mr-IN recogniser returns
@@ -79,6 +80,19 @@ const CASES: Case[] = [
   { say: "What is today's profit", lang: 'en', intent: 'QUERY_PROFIT' },
   { say: 'Send reminders to everyone', lang: 'en', intent: 'SEND_REMINDERS' },
   { say: 'Electricity bill 1800 paid', lang: 'en', intent: 'RECORD_EXPENSE', slots: { amountPaise: 180000 } },
+  // Real Sarvam saaras:v4 outputs (translit for hi/mr, translate for ta/kn)
+  { say: 'Sharma ji ne do sau rupaye diye.', intent: 'RECORD_PAYMENT', slots: { customer: 'Sharma ji', amountPaise: 20000 } },
+  { say: 'Ramesh ke teen sau pachaas rupaye udhaar likho.', intent: 'ADD_CREDIT', slots: { customer: 'Ramesh', amountPaise: 35000 } },
+  { say: 'Kiska kitna baaki hai?', intent: 'QUERY_PENDING' },
+  { say: 'Maggi khatm ho gayi.', intent: 'MARK_LOW_STOCK' },
+  { say: 'Ankit Pandey ne teen sau ka udhaar liya hai.', intent: 'ADD_CREDIT', slots: { customer: 'Ankit Pandey', amountPaise: 30000 } },
+  { say: 'अंकित पांडे ने 300 का उधार लिया है', intent: 'ADD_CREDIT', slots: { customer: 'Ankit Pande', amountPaise: 30000 } },
+  { say: 'ankit pandey ne 300 ka udhar liya hai', intent: 'ADD_CREDIT', slots: { customer: 'Ankit Pandey', amountPaise: 30000 } },
+  { say: 'Patil yaanni donashe rupaye dile.', lang: 'mr', intent: 'RECORD_PAYMENT', slots: { customer: 'Patil', amountPaise: 20000 } },
+  { say: 'Patil yanche donashe rupaye udhaar liha.', lang: 'mr', intent: 'ADD_CREDIT', slots: { customer: 'Patil', amountPaise: 20000 } },
+  { say: 'Write a debt of ₹200 to Murugan.', lang: 'ta', intent: 'ADD_CREDIT', slots: { customer: 'Murugan', amountPaise: 20000 } },
+  { say: 'Write a loan of ₹200 to Manjunath.', lang: 'kn', intent: 'ADD_CREDIT', slots: { customer: 'Manjunath', amountPaise: 20000 } },
+  { say: 'Sunita paid 150 rupees by UPI.', lang: 'en', intent: 'RECORD_PAYMENT', slots: { customer: 'Sunita', amountPaise: 15000, mode: 'upi' } },
   { say: 'yes', lang: 'en', intent: 'CONFIRM_YES' },
   { say: 'no', lang: 'en', intent: 'CONFIRM_NO' },
 ];
@@ -113,4 +127,18 @@ describe('transliterated names find existing customers', () => {
       if (res.status === 'matched') expect(res.entity.name).toBe(expected);
     });
   }
+});
+
+describe('Sarvam output mode per language', () => {
+  it('Roman for Hindi/Marathi, English for Tamil/Kannada without an LLM', () => {
+    expect(sarvamModeFor('hi', false)).toBe('translit');
+    expect(sarvamModeFor('mr', false)).toBe('translit');
+    expect(sarvamModeFor('ta', false)).toBe('translate');
+    expect(sarvamModeFor('kn', false)).toBe('translate');
+    expect(sarvamModeFor('en', false)).toBe('transcribe');
+  });
+  it('keeps native script for Tamil/Kannada when an LLM reads it', () => {
+    expect(sarvamModeFor('ta', true)).toBe('codemix');
+    expect(sarvamModeFor('kn', true)).toBe('codemix');
+  });
 });

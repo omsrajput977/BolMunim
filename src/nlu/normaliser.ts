@@ -376,6 +376,35 @@ const SPOKEN_WORD_CANON: Record<string, string> = {
   sampale: 'khatam',
   sample: 'khatam',
   udhari: 'udhaar',
+  // Sarvam translit spellings of Marathi particles
+  yaanni: 'ne',
+  yaanne: 'ne',
+  yaanche: 'ke',
+  yaancha: 'ka',
+  yaanchi: 'ki',
+  // Marathi hundreds / numbers -> Hindi number words (numberWords handles the rest)
+  shambhar: 'sau',
+  ekshe: 'ek sau',
+  donashe: 'do sau',
+  donshe: 'do sau',
+  tinashe: 'teen sau',
+  tinshe: 'teen sau',
+  charashe: 'chaar sau',
+  charshe: 'chaar sau',
+  pachashe: 'paanch sau',
+  pachshe: 'paanch sau',
+  sahashe: 'chhah sau',
+  satashe: 'saat sau',
+  satshe: 'saat sau',
+  aathashe: 'aath sau',
+  aathshe: 'aath sau',
+  naushe: 'nau sau',
+  navashe: 'nau sau',
+  hajar: 'hazaar',
+  pannas: 'pachaas',
+  vees: 'bees',
+  dahaa: 'das',
+  daha: 'das',
 };
 
 function canonicalizeSpokenWords(text: string): string {
@@ -423,6 +452,16 @@ const ENGLISH_REWRITES: [RegExp, string][] = [
 
 function rewriteEnglishPhrases(text: string): string {
   let out = text.replace(/\b(?:the|a|an|please|rupees only)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  // Sarvam 'translate' (Tamil/Kannada -> English) phrasings
+  out = out
+    .replace(/\bin (.+?) s name\b/g, 'for $1')
+    .replace(/\b(?:debt|loan|dues?|borrowing)\b/g, 'credit')
+    .replace(/\bas credit\b/g, 'credit')
+    .replace(/\b(?:write|add|record|note|give|put)\s+credit\s+of\s+/g, 'add ')
+    .replace(/\b(?:write|add|record|note|put)\s+(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupees|rs)?\s+credit\s+(?:to|for|against|on)\s+/g, 'add $1 credit for ')
+    .replace(/^add\s+(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupees|rs)?\s+(?:to|for|against|on)\s+(.+)$/, 'add $1 credit for $2')
+    .replace(/\s+/g, ' ')
+    .trim();
   for (const [re, to] of ENGLISH_REWRITES) {
     out = out.replace(re, to);
   }
