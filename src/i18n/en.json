@@ -20,7 +20,8 @@
   "mic": {
     "tap_to_speak": "Tap to speak",
     "listening_in": "Listening in {lang}",
-    "hold_hint": "Hold for long orders"
+    "hold_hint": "Hold for long orders",
+    "short": "Speak"
   },
   "replies": {
     "listening": "Go ahead",
@@ -145,9 +146,18 @@
     "choose_lang": "Choose your language",
     "shop_name": "Shop name",
     "owner_name": "Your name",
-    "demo_toggle": "Start with demo data",
-    "demo_desc": "Load 45 days of sample ledger for Sai Kirana Store",
-    "start_button": "Get started"
+    "demo_toggle": "Try a sample shop instead",
+    "demo_desc": "Explore with 45 days of example entries. You can delete them later in Settings.",
+    "start_button": "Get started",
+    "step": "Step {n} of 2",
+    "lang_hint": "BolMunim will listen and reply in this language.",
+    "continue": "Continue",
+    "details_title": "About your shop",
+    "details_hint": "Your khata starts empty. Nothing leaves this phone unless you turn on backup.",
+    "shop_placeholder": "e.g. Laxmi General Store",
+    "owner_placeholder": "e.g. Suresh",
+    "default_shop": "My Kirana Store",
+    "have_backup": "Moving from another phone? Restore with your backup code"
   },
   "home": {
     "today_sales": "Today's sales",
@@ -163,7 +173,11 @@
     "voice_confirmed": "Voice-confirmed",
     "reversed_badge": "Reversed",
     "reversal_badge": "Reversal entry",
-    "reverse_entry": "Reverse entry"
+    "reverse_entry": "Reverse entry",
+    "empty_title": "Your khata is ready",
+    "empty_body": "Tap the mic and say what happened in the shop. BolMunim reads it back and writes it down.",
+    "empty_try": "Try saying",
+    "watch_tour": "Watch the 30-second tour"
   },
   "quick_entry": {
     "title": "Quick entry",
@@ -503,5 +517,33 @@
   "shell": {
     "switch_profile": "Change who is speaking",
     "modules": "Main sections"
+  },
+  "tour": {
+    "label": "How BolMunim works",
+    "next": "Next",
+    "start": "Start using BolMunim",
+    "sound_on": "Turn narration on",
+    "sound_off": "Turn narration off",
+    "hold_hint": "Hold to pause",
+    "s1_title": "A munim that listens",
+    "s1_body": "Run your whole shop by speaking. No typing, no paper register.",
+    "s2_title": "Speak, check, saved",
+    "s2_body": "Tap the mic and say it. BolMunim reads it back. Say yes, and it is written.",
+    "s3_title": "Every customer’s khata",
+    "s3_body": "See who owes what at a glance. Badges show who pays on time.",
+    "s4_title": "Polite vasooli",
+    "s4_body": "One command sends WhatsApp reminders in each customer’s own language.",
+    "s5_title": "Stock and orders",
+    "s5_body": "Get low-stock and expiry alerts. Customers can order from your shop’s QR link.",
+    "s6_title": "Daily hisaab, kept private",
+    "s6_body": "Sales, credit and profit every day. Your data stays on this phone.",
+    "phrase": "Ramesh, 200 rupees credit",
+    "name1": "Ramesh",
+    "name2": "Sunita",
+    "name3": "Gupta ji",
+    "reminder": "Namaste Ramesh ji, ₹200 is pending at our shop. Thank you!",
+    "low_stock": "Atta: 2 bags left",
+    "expiry": "Curd expires in 2 days",
+    "private": "On this phone only"
   }
 }
