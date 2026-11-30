@@ -137,17 +137,18 @@ export default function OrderPage() {
   const handleUploadAudio = async (file: File) => {
     setUploadingAudio(true);
     try {
-      const formData = new FormData();
-      formData.append('audio', file);
-      formData.append('lang', lang);
-      const res = await fetch('/api/stt-file', { method: 'POST', body: formData });
-      const json = (await res.json()) as {
-        ok: boolean;
-        data?: { transcript: string };
-        error?: string;
-      };
-      if (json.ok && json.data?.transcript) {
-        setNoteTranscript(json.data.transcript);
+      const { transcribeAudioBlob } = await import('@/voice/audioUpload');
+      const dictionaryContext = [
+        ...customers.filter((c) => !c.archived).map((c) => c.name),
+        ...items.map((it) => it.name),
+      ].slice(0, 100);
+      const res = await transcribeAudioBlob({
+        audio: file,
+        lang,
+        dictionaryContext,
+      });
+      if (res.transcript) {
+        setNoteTranscript(res.transcript);
       } else {
         setNoteTranscript(t(lang, 'order.stt_failed'));
       }

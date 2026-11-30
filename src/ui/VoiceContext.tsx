@@ -25,6 +25,7 @@ import {
 import { reverseLedgerGroup } from '@/db/outbox';
 import { SttError, WebSpeechSttProvider } from '@/voice/webSpeechStt';
 import { WebSpeechTtsProvider, playSuccessChime } from '@/voice/webSpeechTts';
+import type { SttProvider } from '@/voice/types';
 import { clearLocalInboxQueue, createInboxStore } from '@/db/inboxStore';
 import { getOrCreateInboxKey, runSyncCycle } from '@/db/sync';
 import { importPublicOrder } from '@/domain/order';
@@ -84,8 +85,12 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
   const [isOffline, setIsOffline] = useState(false);
   const [debugOpen, setDebugOpenState] = useState(false);
 
-  const sttRef = useRef<WebSpeechSttProvider | null>(null);
+  const sttRef = useRef<SttProvider | null>(null);
   const ttsRef = useRef<WebSpeechTtsProvider | null>(null);
+  const healthSttRef = useRef<{ sttFile: boolean; sttFileProvider: string | null }>({
+    sttFile: false,
+    sttFileProvider: null,
+  });
   const recentSaveRef = useRef<RecentSaveTracker | null>(null);
   const awaitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const undoTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -94,22 +99,26 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
   const processQueuedOfflineVoices = useCallback(async () => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     const queued = await db.pendingVoices.where('status').equals('queued').toArray();
+    if (queued.length === 0) return;
+    const { loadShopDictionaryContext, transcribeAudioBlob } = await import(
+      '@/voice/audioUpload'
+    );
+    const needWav = healthSttRef.current.sttFileProvider === 'wisprflow';
+    const dictionaryContext = needWav ? await loadShopDictionaryContext(db) : [];
     for (const pv of queued) {
       try {
-        const formData = new FormData();
-        formData.append('audio', pv.blob);
-        formData.append('lang', pv.lang);
-        const res = await fetch('/api/stt-file', { method: 'POST', body: formData });
-        const json = (await res.json()) as {
-          ok: boolean;
-          data?: { transcript: string; confidence: number };
-        };
-        if (json.ok && json.data?.transcript) {
-          const parsedResult = parseWithRules(json.data.transcript, pv.lang);
+        const result = await transcribeAudioBlob({
+          audio: pv.blob,
+          lang: pv.lang,
+          dictionaryContext,
+          require16kHzWav: needWav,
+        });
+        if (result.transcript) {
+          const parsedResult = parseWithRules(result.transcript, pv.lang);
           await db.pendingVoices.put({
             ...pv,
             status: 'processed',
-            transcript: json.data.transcript,
+            transcript: result.transcript,
             parsedResult,
           });
         } else {
@@ -124,6 +133,17 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     sttRef.current = new WebSpeechSttProvider();
     ttsRef.current = new WebSpeechTtsProvider();
+    fetch('/api/health')
+      .then((r) => r.json())
+      .then((json) => {
+        if (json?.ok && json.data) {
+          healthSttRef.current = {
+            sttFile: Boolean(json.data.sttFile),
+            sttFileProvider: json.data.sttFileProvider ?? null,
+          };
+        }
+      })
+      .catch(() => undefined);
 
     const handleOnline = () => {
       setIsOffline(false);
@@ -226,6 +246,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
     return {
       lang: (shop?.language ?? 'hi') as Lang,
       rate: shop?.settings.voiceRate ?? 0.9,
+      voiceSttEngine: shop?.settings.voiceSttEngine ?? 'auto',
       enteredBy,
     };
   }, [db]);
@@ -539,6 +560,24 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      const useWispr =
+        meta.voiceSttEngine === 'wisprflow' ||
+        (meta.voiceSttEngine !== 'browser' &&
+          healthSttRef.current.sttFile &&
+          healthSttRef.current.sttFileProvider === 'wisprflow');
+
+      if (useWispr) {
+        const [{ WisprFlowSttProvider }, { loadShopDictionaryContext }] = await Promise.all([
+          import('@/voice/wisprFlowStt'),
+          import('@/voice/audioUpload'),
+        ]);
+        sttRef.current = new WisprFlowSttProvider({
+          getDictionaryContext: () => loadShopDictionaryContext(db),
+        });
+      } else {
+        sttRef.current = new WebSpeechSttProvider();
+      }
+
       if (!sttRef.current?.isSupported()) {
         setVoiceErrorDetail(t(meta.lang, 'mic_errors.unsupported'));
         setDebugOpen(true);
@@ -596,7 +635,10 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
                     ? 'no_speech'
                     : 'generic';
         if (errorKey === 'generic') console.warn('Speech recognition error', code);
-        const detail = t(meta.lang, `mic_errors.${errorKey}`);
+        const detail =
+          code === 'network' && err instanceof Error && err.message.includes('STT_FILE_API_KEY')
+            ? err.message
+            : t(meta.lang, `mic_errors.${errorKey}`);
         setVoiceErrorDetail(detail);
         const msg = t(meta.lang, 'replies.unclear');
         setSnapshot((prev) => {
@@ -613,6 +655,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
     },
     [
       clearAwaitTimer,
+      db,
       getActiveShopMeta,
       recordOfflineAudio,
       setDebugOpen,

@@ -287,6 +287,42 @@ export default function SettingsPage() {
           />
         </label>
 
+        <div className="space-y-2 pt-2 border-t border-rule" data-testid="voice-stt-engine-section">
+          <div className="font-bold">{t(lang, 'settings.voice_stt_label')}</div>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { id: 'auto', label: t(lang, 'settings.stt_auto') },
+                { id: 'wisprflow', label: t(lang, 'settings.stt_wisprflow') },
+                { id: 'browser', label: t(lang, 'settings.stt_browser') },
+              ] as const
+            ).map((opt) => {
+              const currentEngine = shop.settings.voiceSttEngine ?? 'auto';
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-testid={`stt-engine-${opt.id}`}
+                  onClick={() => updateSettings({ voiceSttEngine: opt.id })}
+                  className={`min-h-[44px] px-2 rounded-bahi border font-bold text-xs ${
+                    currentEngine === opt.id
+                      ? 'border-ink bg-ink text-paper'
+                      : 'border-rule bg-paper text-ink'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+          {(shop.settings.voiceSttEngine ?? 'auto') === 'wisprflow' &&
+            (!health.sttFile || health.sttFileProvider !== 'wisprflow') && (
+              <p className="text-xs text-warn" data-testid="wisprflow-missing-note">
+                {t(lang, 'settings.stt_wisprflow_missing')}
+              </p>
+            )}
+        </div>
+
         <label className="flex items-center justify-between gap-3 cursor-pointer">
           <div>
             <div className="font-bold">{t(lang, 'settings.fast_mode')}</div>

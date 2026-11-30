@@ -122,3 +122,9 @@ This document records implementation choices made where the specification allows
     - `VoiceContext` observes `db.shops` reactively via `useLiveQuery` so public orders arrive immediately after onboarding without a browser reload, while `/api/inbox/[slug]` + `inboxStore` support free-text orders, regional unit aliases from `synonyms.units`, and visible server validation errors.
     - All `wa.me` links use shared `formatWhatsAppUrl`, and licence countdowns, home alert windows, and Settings exports use IST dates (`istDateString`) alongside visible `/api/health` provider diagnostics.
 
+34. **Wispr Flow Voice Interface integration (`src/voice/wavEncoder.ts`, `src/voice/wisprFlowServer.ts`, `src/voice/wisprFlowStt.ts`, `app/api/stt-file/route.ts`)**
+    - Added optional **Wispr Flow** speech-to-text support (`STT_FILE_PROVIDER=wisprflow`) alongside Browser Web Speech, Groq, Sarvam, and OpenAI Whisper.
+    - Browser audio (recorded counter mic, offline queued audio, and uploaded voice notes) is resampled to 16 kHz mono 16-bit PCM WAV via Web Audio API and uploaded with active shop customer/item names in `context.dictionary_context` plus warm-up calls on `GET /api/stt-file`.
+    - `WisprFlowSttProvider` and `wavEncoder` load lazily on demand so the Home `/` client bundle stays within the 200 KB budget while defaulting seamlessly to `auto`.
+
+

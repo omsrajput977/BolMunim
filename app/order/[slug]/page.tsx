@@ -64,11 +64,34 @@ export default function PublicOrderPage() {
     }
   };
 
+  const sttRef = React.useRef<{ stop: () => void } | null>(null);
+
   const handleMic = async () => {
-    const stt = new WebSpeechSttProvider();
+    if (listening) {
+      sttRef.current?.stop();
+      setListening(false);
+      return;
+    }
+    const { getServerSttCapabilities } = await import('@/voice/audioUpload');
+    const caps = await getServerSttCapabilities();
+    const browserStt = new WebSpeechSttProvider();
+    let stt: {
+      isSupported: () => boolean;
+      start: (opts: { lang: Lang; onInterim?: (txt: string) => void }) => Promise<{ transcript: string }>;
+      stop: () => void;
+    } = browserStt;
+
+    if ((caps.sttFile && caps.sttFileProvider === 'wisprflow') || (!browserStt.isSupported() && caps.sttFile)) {
+      const { WisprFlowSttProvider } = await import('@/voice/wisprFlowStt');
+      stt = new WisprFlowSttProvider({
+        getDictionaryContext: async () => items.map((i) => i.name).slice(0, 100),
+      });
+    }
+
     if (!stt.isSupported()) {
       return;
     }
+    sttRef.current = stt;
     setListening(true);
     try {
       const res = await stt.start({
@@ -81,6 +104,7 @@ export default function PublicOrderPage() {
     } catch {
       // ignore
     } finally {
+      sttRef.current = null;
       setListening(false);
     }
   };

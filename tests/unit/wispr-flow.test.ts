@@ -1,0 +1,183 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
+import {
+  GET as sttFileGet,
+  POST as sttFilePost,
+} from '../../app/api/stt-file/route';
+import {
+  encodePcm16ToWav,
+  isWavBuffer,
+  pcmFloat32ToInt16,
+  WISPR_SAMPLE_RATE,
+} from '@/voice/wavEncoder';
+import {
+  sanitizeDictionaryContext,
+  toWisprLanguageList,
+} from '@/voice/wisprFlowServer';
+
+describe('Wispr Flow voice integration', () => {
+  const savedProvider = process.env.STT_FILE_PROVIDER;
+  const savedKey = process.env.STT_FILE_API_KEY;
+  let ipSeq = 1;
+  const nextIp = () => `10.12.0.${++ipSeq}`;
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    if (savedProvider === undefined) delete process.env.STT_FILE_PROVIDER;
+    else process.env.STT_FILE_PROVIDER = savedProvider;
+    if (savedKey === undefined) delete process.env.STT_FILE_API_KEY;
+    else process.env.STT_FILE_API_KEY = savedKey;
+  });
+
+  it('encodes normalized Float32 audio into canonical 16kHz mono 16-bit PCM WAV', () => {
+    const samples = new Float32Array([-1.5, -0.5, 0, 0.5, 1.5]);
+    const int16 = pcmFloat32ToInt16(samples);
+    expect(Array.from(int16)).toEqual([-32768, -16384, 0, 16384, 32767]);
+
+    const wav = encodePcm16ToWav(samples, WISPR_SAMPLE_RATE);
+    expect(isWavBuffer(wav)).toBe(true);
+    expect(wav.byteLength).toBe(44 + samples.length * 2);
+
+    const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+    expect(view.getUint16(20, true)).toBe(1); // PCM
+    expect(view.getUint16(22, true)).toBe(1); // mono
+    expect(view.getUint32(24, true)).toBe(16_000); // sampleRate
+    expect(view.getUint16(34, true)).toBe(16); // bitsPerSample
+    expect(view.getUint32(40, true)).toBe(samples.length * 2); // data length
+  });
+
+  it('sanitizes dictionary_context and formats multilingual language hints cleanly', () => {
+    expect(
+      sanitizeDictionaryContext([
+        '  Sharma ji  ',
+        'sharma ji',
+        '',
+        'Surf Excel',
+        123,
+        'A'.repeat(100),
+      ])
+    ).toEqual(['Sharma ji', 'Surf Excel', 'A'.repeat(64)]);
+
+    expect(toWisprLanguageList('hi')).toEqual(['hi', 'en']);
+    expect(toWisprLanguageList('ta')).toEqual(['ta', 'en']);
+    expect(toWisprLanguageList('en')).toEqual(['en']);
+  });
+
+  it('forwards 16kHz WAV audio, Bearer auth, language hints, and shop dictionary_context to Wispr Flow REST API', async () => {
+    process.env.STT_FILE_PROVIDER = 'wisprflow';
+    process.env.STT_FILE_API_KEY = 'fl-test-secret-key';
+
+    let capturedUrl = '';
+    let capturedInit: RequestInit | undefined;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        capturedUrl = typeof input === 'string' ? input : input.toString();
+        capturedInit = init;
+        if (capturedUrl.includes('warmup_dash')) {
+          return new Response('{}', { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({
+            id: 'wf-1',
+            text: 'Sharma ji ke 350 udhaar likho',
+            detected_language: 'hi',
+          }),
+          { status: 200 }
+        );
+      })
+    );
+
+    const warmRes = await sttFileGet(
+      new NextRequest('http://localhost:3000/api/stt-file', {
+        headers: { 'x-forwarded-for': nextIp() },
+      })
+    );
+    const warmJson = (await warmRes.json()) as {
+      ok: boolean;
+      data?: { warmedUp: boolean; provider: string };
+    };
+    expect(warmRes.status).toBe(200);
+    expect(warmJson.data).toEqual({ warmedUp: true, provider: 'wisprflow' });
+    expect(capturedUrl).toBe('https://platform-api.wisprflow.ai/api/v1/dash/warmup_dash');
+
+    const wavBytes = encodePcm16ToWav(new Float32Array([0.1, -0.1, 0.2]), 16_000);
+    const fd = new FormData();
+    fd.append('audio', new Blob([new Uint8Array(wavBytes)], { type: 'audio/wav' }), 'voice.wav');
+    fd.append('lang', 'hi');
+    fd.append('dictionaryContext', JSON.stringify(['Sharma ji', 'Surf Excel', 'Sharma ji']));
+
+    const res = await sttFilePost(
+      new NextRequest('http://localhost:3000/api/stt-file', {
+        method: 'POST',
+        headers: { 'x-forwarded-for': nextIp() },
+        body: fd,
+      })
+    );
+    const json = (await res.json()) as {
+      ok: boolean;
+      data?: { transcript: string; confidence: number; detectedLanguage?: string };
+    };
+
+    expect(res.status).toBe(200);
+    expect(json.ok).toBe(true);
+    expect(json.data).toEqual({
+      transcript: 'Sharma ji ke 350 udhaar likho',
+      confidence: 0.92,
+      detectedLanguage: 'hi',
+    });
+    expect(capturedUrl).toBe('https://platform-api.wisprflow.ai/api/v1/dash/api');
+    expect((capturedInit?.headers as Record<string, string>).Authorization).toBe(
+      'Bearer fl-test-secret-key'
+    );
+
+    const parsedBody = JSON.parse(String(capturedInit?.body)) as {
+      audio: string;
+      language: string[];
+      context: { app: { name: string; type: string }; dictionary_context: string[] };
+    };
+    expect(parsedBody.audio).toBe(Buffer.from(wavBytes).toString('base64'));
+    expect(parsedBody.language).toEqual(['hi', 'en']);
+    expect(parsedBody.context).toEqual({
+      app: { type: 'other', name: 'BolMunim' },
+      dictionary_context: ['Sharma ji', 'Surf Excel'],
+    });
+  });
+
+  it('rejects non-WAV payloads with 400 and surfaces upstream Wispr Flow failures as 502', async () => {
+    process.env.STT_FILE_PROVIDER = 'wisprflow';
+    process.env.STT_FILE_API_KEY = 'fl-test-secret-key';
+
+    const badFd = new FormData();
+    badFd.append('audio', new Blob(['not-a-wav'], { type: 'audio/webm' }), 'voice.webm');
+    badFd.append('lang', 'hi');
+
+    const badRes = await sttFilePost(
+      new NextRequest('http://localhost:3000/api/stt-file', {
+        method: 'POST',
+        headers: { 'x-forwarded-for': nextIp() },
+        body: badFd,
+      })
+    );
+    expect(badRes.status).toBe(400);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('Upstream unauthorized', { status: 401 }))
+    );
+
+    const wavBytes = encodePcm16ToWav(new Float32Array([0.1, 0.2]), 16_000);
+    const okFd = new FormData();
+    okFd.append('audio', new Blob([new Uint8Array(wavBytes)], { type: 'audio/wav' }), 'voice.wav');
+    okFd.append('lang', 'en');
+
+    const errRes = await sttFilePost(
+      new NextRequest('http://localhost:3000/api/stt-file', {
+        method: 'POST',
+        headers: { 'x-forwarded-for': nextIp() },
+        body: okFd,
+      })
+    );
+    expect(errRes.status).toBe(502);
+  });
+});

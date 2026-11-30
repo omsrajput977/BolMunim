@@ -2,10 +2,44 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getSpeechLocale } from '@/i18n';
 import type { Lang } from '@/db/types';
+import { clientIp, createRateLimiter } from '@/server/security';
+import {
+  WisprAudioFormatError,
+  sanitizeDictionaryContext,
+  transcribeWithWisprFlow,
+  warmupWisprFlow,
+} from '@/voice/wisprFlowServer';
 
 const LangFieldSchema = z.enum(['hi', 'en', 'ta', 'kn', 'mr']).default('hi');
 
-const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 MB (~60s max compressed audio)
+const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 MB (~60s max compressed or ~5m 16kHz WAV)
+const allowSttGet = createRateLimiter(30, 60_000);
+const allowSttPost = createRateLimiter(20, 60_000);
+
+function parseDictionaryContextField(raw: FormDataEntryValue | null): string[] {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    return sanitizeDictionaryContext(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+export async function GET(req: NextRequest) {
+  if (!allowSttGet(clientIp(req))) {
+    return NextResponse.json({ ok: false, error: 'Too many requests' }, { status: 429 });
+  }
+  const apiKey = process.env.STT_FILE_API_KEY?.trim() ?? '';
+  const provider = (process.env.STT_FILE_PROVIDER || 'whisper').toLowerCase();
+  if (provider === 'wisprflow' && apiKey) {
+    const warmedUp = await warmupWisprFlow(apiKey);
+    return NextResponse.json({ ok: true, data: { warmedUp, provider } });
+  }
+  return NextResponse.json({
+    ok: true,
+    data: { warmedUp: false, provider: apiKey ? provider : null },
+  });
+}
 
 async function callOpenAiCompatibleStt(config: {
   url: string;
@@ -31,6 +65,12 @@ async function callOpenAiCompatibleStt(config: {
 }
 
 export async function POST(req: NextRequest) {
+  if (!allowSttPost(clientIp(req))) {
+    return NextResponse.json(
+      { ok: false, error: 'Too many requests, please wait a minute.' },
+      { status: 429 }
+    );
+  }
   let formData: FormData;
   try {
     formData = await req.formData();
@@ -73,6 +113,25 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    if (provider === 'wisprflow') {
+      const audioBytes = new Uint8Array(await audio.arrayBuffer());
+      const dictionaryContext = parseDictionaryContextField(formData.get('dictionaryContext'));
+      const result = await transcribeWithWisprFlow({
+        audioBytes,
+        lang,
+        apiKey,
+        dictionaryContext,
+      });
+      return NextResponse.json({
+        ok: true,
+        data: {
+          transcript: result.transcript,
+          confidence: 0.92,
+          detectedLanguage: result.detectedLanguage,
+        },
+      });
+    }
+
     if (provider === 'sarvam') {
       const upstreamForm = new FormData();
       upstreamForm.append('file', audio, 'voice.webm');
@@ -121,6 +180,9 @@ export async function POST(req: NextRequest) {
       data: { transcript, confidence: 0.85 },
     });
   } catch (err) {
+    if (err instanceof WisprAudioFormatError) {
+      return NextResponse.json({ ok: false, error: err.message }, { status: 400 });
+    }
     return NextResponse.json(
       {
         ok: false,

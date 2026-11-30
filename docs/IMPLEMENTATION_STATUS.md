@@ -8,7 +8,7 @@ What is built, against the feature IDs in [`BolMunim_Build_Spec.md`](BolMunim_Bu
 
 | Area | Status | Notes |
 |---|---|---|
-| Capture, live transcript, 8-bar waveform, long-press "keep listening" | ✅ | Web Speech API; offline audio goes to `PendingVoice` |
+| Capture, live transcript, 8-bar waveform, long-press "keep listening" | ✅ | Web Speech API + optional Wispr Flow (`STT_FILE_PROVIDER=wisprflow`, 16 kHz WAV + shop `dictionary_context`); offline audio goes to `PendingVoice` |
 | Normaliser (Hindi/English number words, units, Devanagari ↔ Roman) | ✅ | Golden cases 1–44 in `tests/golden-utterances.json` |
 | Rule parser fast path | ✅ | Handles Roman and Devanagari; Tamil and Kannada script go to the LLM |
 | LLM parse (`/api/parse`) | ✅ | Anthropic SDK, structured output whose slot keys mirror the rule parser; OpenAI and Gemini optional |
