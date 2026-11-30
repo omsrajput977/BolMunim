@@ -100,6 +100,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
     sttFileProvider: null,
   });
   const healthPromiseRef = useRef<Promise<void> | null>(null);
+  const healthResolvedRef = useRef(false);
   const recentSaveRef = useRef<RecentSaveTracker | null>(null);
   const awaitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const undoTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -164,7 +165,10 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
           ttsRef.current?.setCloudEnabled(Boolean(json.data.tts));
         }
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        healthResolvedRef.current = true;
+      });
 
     const handleOnline = () => {
       setIsOffline(false);
@@ -277,10 +281,17 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
   }, [db]);
 
   const speakText = useCallback(
-    async (text: string, overrideLang?: Lang) => {
+    async (
+      text: string,
+      overrideLang?: Lang,
+      preloadedMeta?: { lang: Lang; rate: number }
+    ) => {
       if (!text.trim() || !ttsRef.current) return;
       ttsRef.current.unlock();
-      const meta = await getActiveShopMeta();
+      if (!healthResolvedRef.current && healthPromiseRef.current) {
+        await healthPromiseRef.current.catch(() => undefined);
+      }
+      const meta = preloadedMeta ?? (await getActiveShopMeta());
       await ttsRef.current.speak(text, {
         lang: overrideLang ?? meta.lang,
         rate: meta.rate,
@@ -350,7 +361,9 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
 
   const pauseAwaitTimer = useCallback(() => {
     editingPausedRef.current = true;
-    turnSeqRef.current += 1;
+    if (voiceSessionActiveRef.current) {
+      turnSeqRef.current += 1;
+    }
     voiceSessionActiveRef.current = false;
     abortListeningSilently();
     clearAwaitTimer();
@@ -366,7 +379,9 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       setDebugOpenState(open);
       if (open) {
         editingPausedRef.current = true;
-        turnSeqRef.current += 1;
+        if (voiceSessionActiveRef.current) {
+          turnSeqRef.current += 1;
+        }
         voiceSessionActiveRef.current = false;
         abortListeningSilently();
         clearAwaitTimer();
@@ -393,11 +408,21 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       res: Awaited<ReturnType<typeof processTranscriptTurn>>,
       fallbackLang: Lang,
       myTurn: number,
-      allowAutoListen: boolean
+      allowAutoListen: boolean,
+      preloadedMeta?: { lang: Lang; rate: number }
     ) => {
       if (res.recentSave) {
         recentSaveRef.current = res.recentSave;
       }
+
+      const turnLang = res.snapshot.replyLang ?? fallbackLang;
+      const toSpeak = await withDailyAlert(res.speakText, res.snapshot.state, turnLang);
+      if (myTurn !== turnSeqRef.current) return;
+
+      // Kick off TTS before committing state so fast route transitions still capture /api/tts.
+      const speechDone = toSpeak
+        ? speakText(toSpeak, turnLang, preloadedMeta)
+        : Promise.resolve();
 
       setSnapshot(res.snapshot);
       if (res.didSave) {
@@ -414,11 +439,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
         router.push(res.navigateTo);
       }
 
-      const turnLang = res.snapshot.replyLang ?? fallbackLang;
-      const toSpeak = await withDailyAlert(res.speakText, res.snapshot.state, turnLang);
-      if (toSpeak && myTurn === turnSeqRef.current) {
-        await speakText(toSpeak, turnLang);
-      }
+      await speechDone;
       if (myTurn !== turnSeqRef.current) return;
 
       const isAwaiting =
@@ -498,7 +519,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (myTurn !== turnSeqRef.current) return;
-      await finishDialogueTurn(res, meta.lang, myTurn, source === 'mic');
+      await finishDialogueTurn(res, meta.lang, myTurn, source === 'mic', meta);
     },
     [abortListeningSilently, clearAwaitTimer, db, finishDialogueTurn, getActiveShopMeta]
   );
@@ -521,7 +542,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
         overrideAmountPaise,
       });
       if (myTurn !== turnSeqRef.current) return;
-      await finishDialogueTurn(res, activeLang, myTurn, false);
+      await finishDialogueTurn(res, activeLang, myTurn, false, meta);
     },
     [abortListeningSilently, clearAwaitTimer, db, finishDialogueTurn, getActiveShopMeta]
   );
@@ -545,7 +566,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       lastSpokenText: reply,
     }));
     if (myTurn === turnSeqRef.current) {
-      await speakText(reply, activeLang);
+      await speakText(reply, activeLang, meta);
     }
   }, [abortListeningSilently, clearAwaitTimer, getActiveShopMeta, speakText]);
 
@@ -566,7 +587,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
         lang: activeLang,
       });
       if (myTurn !== turnSeqRef.current) return;
-      await finishDialogueTurn(res, activeLang, myTurn, false);
+      await finishDialogueTurn(res, activeLang, myTurn, false, meta);
     },
     [abortListeningSilently, clearAwaitTimer, db, finishDialogueTurn, getActiveShopMeta]
   );

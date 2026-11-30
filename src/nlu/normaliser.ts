@@ -329,6 +329,22 @@ const DEVANAGARI_LOANWORDS: [string, string][] = [
   ['खतम', 'khatam'],
 ];
 
+const REGIONAL_SCRIPT_LOANWORDS: [string, string][] = [
+  ['ரூபாய்', 'rupaye'],
+  ['கடன்', 'udhaar'],
+  ['எழுது', 'likho'],
+  ['நினைவூட்டு', 'ko yaad dilao'],
+  ['நினைவூட்ட', 'ko yaad dilao'],
+  ['நினைவூட்டல்', 'ko yaad dilao'],
+  ['கொடுத்தார்', 'ne diye'],
+  ['வரவு', 'diye'],
+  ['ರೂಪಾಯಿ', 'rupaye'],
+  ['ಸಾಲ', 'udhaar'],
+  ['ಬರೆಯಿರಿ', 'likho'],
+  ['ನೆನಪಿಸಿ', 'ko yaad dilao'],
+  ['ಕೊಟ್ಟರು', 'ne diye'],
+];
+
 /**
  * Chrome's hi-IN / mr-IN recognisers return Devanagari, and letter-by-letter
  * transliteration spells words differently from the Hinglish the rules use
@@ -531,11 +547,21 @@ function escapeRegex(s: string): string {
 }
 
 function normalizeDevanagariLoanwords(text: string): string {
-  if (!/[\u0900-\u097F]/.test(text)) return text;
   let out = text;
-  for (const [src, dst] of DEVANAGARI_LOANWORDS) {
-    const re = new RegExp(`(?<![\\u0900-\\u097F])${escapeRegex(src)}(?![\\u0900-\\u097F])`, 'g');
-    out = out.replace(re, dst);
+  if (/[\u0900-\u097F]/.test(out)) {
+    for (const [src, dst] of DEVANAGARI_LOANWORDS) {
+      const re = new RegExp(`(?<![\\u0900-\\u097F])${escapeRegex(src)}(?![\\u0900-\\u097F])`, 'g');
+      out = out.replace(re, dst);
+    }
+  }
+  if (/[\u0B80-\u0BFF\u0C80-\u0CFF]/.test(out)) {
+    for (const [src, dst] of REGIONAL_SCRIPT_LOANWORDS) {
+      const re = new RegExp(
+        `(?<![\\u0B80-\\u0BFF\\u0C80-\\u0CFF])${escapeRegex(src)}(?![\\u0B80-\\u0BFF\\u0C80-\\u0CFF])`,
+        'g'
+      );
+      out = out.replace(re, ` ${dst} `);
+    }
   }
   return out;
 }
@@ -548,9 +574,9 @@ function normalizeDevanagariLoanwords(text: string): string {
  * 4. Spoken Hindi/English number words -> digits
  */
 export function normalizeUtterance(transcript: string): NormalizedUtterance {
-  const hasIndicNonDevanagari = /[\u0B80-\u0BFF\u0C80-\u0CFF]/.test(transcript);
   let text = normalizeDigits(transcript);
   text = normalizeDevanagariLoanwords(text);
+  const hasIndicNonDevanagari = /[\u0B80-\u0BFF\u0C80-\u0CFF]/.test(text);
   text = transliterateDevanagari(text);
   text = text
     .toLowerCase()

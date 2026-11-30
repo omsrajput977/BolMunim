@@ -73,16 +73,16 @@ test.describe('Phase 6 E2E: Offline Sync, Tamil Voice Switch & 360px Viewport La
     await expect(page.getByRole('navigation')).toContainText('கணக்கு');
     await expect(page.getByRole('navigation')).toContainText('வசூல்');
 
-    // Check Tamil confirmation reply on a credit command
+    // Check Tamil confirmation reply on a Tamil credit command
     await page.getByTestId('open-debug-input-btn').click();
-    await page.getByTestId('debug-transcript-input').fill('Mrs. Iyer ke 100 udhaar likho');
+    await page.getByTestId('debug-transcript-input').fill('Mrs. Iyer 100 ரூபாய் கடன் எழுது');
     await page.getByTestId('debug-transcript-submit').click();
     await expect(page.getByTestId('confirm-sheet')).toContainText('ரூபாய் கடன்');
     await page.getByTestId('confirm-haan').click();
 
     // Trigger reminder for Mrs. Iyer -> Tamil reminder template renders in Reminder Preview
     await page.getByTestId('open-debug-input-btn').click();
-    await page.getByTestId('debug-transcript-input').fill('Mrs. Iyer ko yaad dilao');
+    await page.getByTestId('debug-transcript-input').fill('Mrs. Iyer நினைவூட்டு');
     await page.getByTestId('debug-transcript-submit').click();
     await expect(page.getByTestId('confirm-sheet')).toContainText('நினைவூட்ட');
     await page.getByTestId('confirm-haan').click();

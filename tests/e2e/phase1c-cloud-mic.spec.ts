@@ -69,9 +69,8 @@ test('cloud mic records real audio, uploads 16 kHz WAV and shows the parsed entr
   expect(uploadedSampleRate).toBe(16_000);
   expect(uploadedLang).toBe('hi');
 
-  // New customer -> confirm amount -> saved in the khata.
+  // New customer + entry confirm in one step -> saved in the khata.
   await expect(sheet).toContainText('Ankit Pandey');
-  await page.getByTestId('confirm-haan').click();
   await expect(sheet).toContainText('₹300');
   await page.getByTestId('confirm-haan').click();
   await expect(page.getByTestId('customer-row-Ankit Pandey')).toContainText('₹300');

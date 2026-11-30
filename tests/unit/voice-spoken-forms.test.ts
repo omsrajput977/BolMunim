@@ -580,6 +580,29 @@ describe('utterance language matching, pronoun credit clauses, and hands-free Q&
     expect(picked.snapshot.state).toBe('AWAITING_CONFIRM');
     expect(picked.snapshot.pending?.resolvedCustomer?.id).toBe(sharma.id);
 
+    // 5. Native Tamil credit and reminder utterances resolve cleanly offline and reply in Tamil.
+    const taCredit = await processTranscriptTurn(
+      db,
+      createInitialDialogueSnapshot(),
+      'Mrs. Iyer 100 ரூபாய் கடன் எழுது',
+      { nowDate: refDate }
+    );
+    expect(taCredit.snapshot.state).toBe('AWAITING_CONFIRM');
+    expect(taCredit.snapshot.replyLang).toBe('ta');
+    expect(taCredit.speakText).toContain('ரூபாய் கடன்');
+    const taCreditSaved = await confirmPendingAction(db, taCredit.snapshot, { nowDate: refDate });
+    expect(taCreditSaved.didSave).toBe(true);
+
+    const taReminder = await processTranscriptTurn(
+      db,
+      createInitialDialogueSnapshot(),
+      'Mrs. Iyer நினைவூட்டு',
+      { nowDate: refDate }
+    );
+    expect(taReminder.snapshot.state).toBe('AWAITING_CONFIRM');
+    expect(taReminder.snapshot.replyLang).toBe('ta');
+    expect(taReminder.speakText).toContain('நினைவூட்ட');
+
     await db.delete();
   });
 });
