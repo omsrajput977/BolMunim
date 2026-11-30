@@ -95,6 +95,7 @@
     "helper_hisaab_reply": "{name}: ಅಡ್ವಾನ್ಸ್ {advance}, ರಜೆ {absent} ದಿನ, ಉಳಿದ ಸಂಬಳ {netSalary} ರೂಪಾಯಿ.",
     "supplier_payable_reply": "{supplier} ಅವರಿಗೆ {amount} ರೂಪಾಯಿ ಕೊಡಬೇಕಿದೆ.",
     "weekly_summary_reply": "ಈ ವಾರದ ಮಾರಾಟ {sales}, ಲಾಭ {profit}, ದೊಡ್ಡ ಖರ್ಚು {expense}, ತಡವಾದ ಬಾಕಿ {overdue}.",
+    "hisaab_summary_reply": "{period} ಒಟ್ಟು ಲೆಕ್ಕ: ಮಾರಾಟ {sales} ರೂಪಾಯಿ, ನಗದು/UPI {cashUpi} ರೂಪಾಯಿ, ಸಾಲ {credit} ರೂಪಾಯಿ, ಖರ್ಚು {expenses} ರೂಪಾಯಿ, ಲಾಭ {profit} ರೂಪಾಯಿ.",
     "cost_question_prompt": "{item} ಖರೀದಿ ಬೆಲೆ ಎಷ್ಟು?"
   },
   "reminders": {
@@ -449,6 +450,7 @@
   "settings": {
     "service_ai": "ಧ್ವನಿ AI: {status}",
     "service_audio": "ಆಡಿಯೋ STT: {status}",
+    "service_tts": "ಧ್ವನಿ ಉತ್ತರ (TTS): {status}",
     "service_cloud": "ಕ್ಲೌಡ್ DB: {status}",
     "status_on": "ಸಂಪರ್ಕಿತ",
     "status_off": "ಆಫ್",
@@ -459,6 +461,8 @@
     "stt_browser": "ಬ್ರೌಸರ್ ಮೈಕ್",
     "stt_cloud_missing": "Sarvam ಧ್ವನಿಗಾಗಿ .env ನಲ್ಲಿ STT_FILE_PROVIDER=sarvam ಮತ್ತು STT_FILE_API_KEY ಸೇರಿಸಿ.",
     "voice_speed": "ಮಾತಿನ ವೇಗ ({rate}x)",
+    "tts_test": "ಧ್ವನಿ ಪರೀಕ್ಷಿಸಿ",
+    "tts_test_sample": "ನಮಸ್ಕಾರ, ಬೋಲ್‌ಮುನೀಮ್ ಧ್ವನಿ ಉತ್ತರ ಸರಿಯಾಗಿ ಕೆಲಸ ಮಾಡುತ್ತಿದೆ.",
     "fast_mode": "ವೇಗದ ಮೋಡ್ (₹500 ವರೆಗೆ)",
     "fast_mode_help": "ಸಣ್ಣ ಮೊತ್ತ, ಸ್ಪಷ್ಟ ಹೆಸರು ಇದ್ದರೆ ಕೇಳದೆ ಬರೆಯಿರಿ; 10 ಸೆಕೆಂಡ್ Undo ಇರುತ್ತದೆ.",
     "native_digits": "ಸ್ಥಳೀಯ ಲಿಪಿಯ ಅಂಕಿಗಳು",
@@ -545,5 +549,11 @@
     "low_stock": "ಹಿಟ್ಟು: 2 ಚೀಲ ಉಳಿದಿದೆ",
     "expiry": "ಮೊಸರು 2 ದಿನದಲ್ಲಿ ಅವಧಿ ಮುಗಿಯುತ್ತದೆ",
     "private": "ಈ ಫೋನ್‌ನಲ್ಲಿ ಮಾತ್ರ"
+  },
+  "periods": {
+    "today": "ಇಂದು",
+    "yesterday": "ನಿನ್ನೆ",
+    "week": "ಈ ವಾರ",
+    "month": "ಈ ತಿಂಗಳು"
   }
 }

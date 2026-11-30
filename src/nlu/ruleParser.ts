@@ -178,8 +178,10 @@ const CONJUNCTION_WORDS = new Set(['aur', 'and', 'மற்றும்', 'ಮ�
 const STOP_ITEM_WORDS = new Set([
   'bika', 'bike', 'bikri', 'sale', 'udhaar', 'udhar', 'baaki', 'baki',
   'likho', 'order', 'bhej', 'bhejo', 'delivery', 'karni', 'hai', 'hain',
-  'total', 'cash', 'upi', 'rupaye', 'rupees', 'rs', 'ka', 'ki', 'ke', 'ko',
-  'se', 'di', 'diya', 'diye', 'aa', 'gaya', 'gayi', 'pack', 'nikal',
+  'total', 'cash', 'upi', 'rupaye', 'rupees', 'rupee', 'rs', 'ka', 'ki', 'ke', 'ko',
+  'se', 'di', 'diya', 'diye', 'aa', 'gaya', 'gaye', 'gayi', 'pack', 'nikal',
+  'nikale', 'leke', 'lekar', 'lege', 'le', 'liya', 'liye', 'saman', 'saaman',
+  'hua', 'hui', 'hue',
 ]);
 
 function collectItemNameTokens(
@@ -232,7 +234,7 @@ export function extractItemLines(norm: string): ParsedItemLine[] {
     if (
       prev === 'total' ||
       prev === 'rs' ||
-      ['rupaye', 'rupees', 'rs', 'din', 'days', 'tarikh', 'tareekh', 'date', 'se', 'pe', 'par'].includes(next)
+      ['rupaye', 'rupees', 'rupee', 'rs', 'din', 'days', 'tarikh', 'tareekh', 'date', 'se', 'pe', 'par', 'ka', 'ki', 'ke', 'leke', 'lekar', 'lege', 'saman', 'saaman'].includes(next)
     ) {
       i++;
       continue;
@@ -271,22 +273,62 @@ export function extractItemLines(norm: string): ParsedItemLine[] {
   return lines;
 }
 
-function extractCustomerPrefix(norm: string): string | undefined {
-  // Matches "<Name> ke/ka/ki/ko/ne ..."
-  const match = norm.match(
-    /^([a-z\s.]{2,40}?)\s+(?:ke|ka|ki|ko|ne)\b/
-  );
-  if (!match) return undefined;
-  const candidate = match[1]
-    .replace(/\b(aaj|kal|parso|abhi|ek)\b/g, ' ')
+const NON_NAME_WORDS = new Set([
+  'ke', 'ka', 'ki', 'ko', 'ne', 'se', 'pe', 'par', 'mein', 'me', 'hai', 'hain', 'hua', 'hui',
+  'for', 'to', 'of', 'on', 'from', 'by', 'with', 'the', 'and', 'aur', 'hi', 'bhi',
+  'kiska', 'kisko', 'kis', 'kaun', 'kya', 'kitna', 'kitne', 'kitni', 'din', 'aaj', 'kal',
+  'parso', 'today', 'yesterday', 'tomorrow', 'ghar', 'is', 'sabse', 'total', 'saman',
+  'saaman', 'order', 'cash', 'upi', 'rs', 'rupaye', 'rupees', 'credit', 'udhaar', 'udhar',
+  'profit', 'sale', 'sales', 'bikri', 'bijli', 'kiraya', 'tankhwah', 'salary', 'transport',
+  'bill', 'kharch', 'kharcha', 'item', 'rate', 'price', 'stock', 'scheme', 'expiry',
+  'reminder', 'hisaab', 'hisab', 'write', 'add', 'note', 'put', 'give', 'gave',
+  'received', 'got', 'paid', 'please', 'remind',
+]);
+
+const BARE_ITEM_WORDS = new Set([
+  'cheeni', 'sugar', 'chawal', 'rice', 'atta', 'namak', 'salt', 'doodh', 'milk',
+  'dahi', 'haldi', 'tel', 'oil', 'bread', 'maggi', 'biscuit', 'agarbatti', 'tea', 'chai',
+]);
+
+function cleanCandidateCustomer(raw: string): string | undefined {
+  const candidate = raw
+    .replace(/\b(aaj|kal|parso|abhi|ek|koi|customer|grahak)\b/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (!candidate) return undefined;
-  // Ignore interrogatives / system words
-  if (/^(kiska|kisko|kis|kaun|kya|kitna|kitne|din|aaj|ghar|is|sabse)$/.test(candidate)) {
+  const words = candidate.split(/\s+/);
+  if (words.length > 3) return undefined;
+  if (words.some((w) => NON_NAME_WORDS.has(w))) return undefined;
+  if (words.length === 1 && BARE_ITEM_WORDS.has(words[0])) return undefined;
+  return titleCaseName(candidate);
+}
+
+function extractCustomerPrefix(norm: string): string | undefined {
+  // Matches "<Name> ke/ka/ki/ko/ne ..." before any digit so middle "ka" in
+  // "Sharma ji 2 kilo cheeni 200 rupaye ka leke gaye" isn't grabbed as the name.
+  const beforeDigit = norm.split(/\d/)[0] ?? norm;
+  const match = beforeDigit.match(
+    /^([a-z\s.]{2,40}?)\s+(?:ke|ka|ki|ko|ne)\b/
+  );
+  if (!match) return undefined;
+  return cleanCandidateCustomer(match[1]);
+}
+
+function extractLeadingCustomer(norm: string, context?: RuleParserContext): string | undefined {
+  const explicit = extractCustomerPrefix(norm);
+  if (explicit) return explicit;
+  const headMatch = norm.match(/^([a-z][a-z\s.]{1,35}?)\s+(?=\d|\b(?:saman|saaman)\b)/);
+  if (!headMatch) return undefined;
+  const candidate = cleanCandidateCustomer(headMatch[1]);
+  if (!candidate) return undefined;
+  if (
+    context?.items?.some(
+      (it) => it.toLowerCase() === candidate.toLowerCase()
+    )
+  ) {
     return undefined;
   }
-  return titleCaseName(candidate);
+  return candidate;
 }
 
 function extractAmountRupees(norm: string, excludeValues: number[] = []): number | undefined {
@@ -495,13 +537,30 @@ function parseSingleClause(
     };
   }
 
-  if (/\b(kitna bika|hafta ka summary|hafte ka summary|total sale|sales kitni|cash kitna hona chahiye)\b/.test(norm)) {
+  const isShopPeriodHisaab =
+    (/^(?:aaj|today|kal|yesterday|is\s+hafte|hafte|hafta|week|is\s+mahine|mahine|mahina|month|din|dukaan|shop|total)\b/.test(
+      norm
+    ) &&
+      /\b(?:hisaab|bikri|sale|sales|business|kitna\s+(?:hua|hui)|kya\s+hua|batao|bataiye|dikhao)\b/.test(
+        norm
+      )) ||
+    /^(?:total\s+hisaab|hisaab\s+(?:kitna|kya|batao|bataiye|dikhao))\b/.test(norm);
+
+  if (
+    /\b(kitna bika|hafta ka summary|hafte ka summary|total sale|sales kitni|cash kitna hona chahiye)\b/.test(
+      norm
+    ) ||
+    (isShopPeriodHisaab &&
+      !/\b(?:udhaar|udhar|baaki|baki|kharcha|expense|profit|kamai|munafa)\b/.test(norm))
+  ) {
     return {
       type: 'QUERY_SALES',
-      confidence: 0.9,
+      confidence: 0.92,
       slots: {
         period: detectPeriod(norm),
         summary: norm.includes('summary'),
+        hisaabSummary:
+          norm.includes('hisaab') || /\b(?:total\s+kitna|business)\b/.test(norm),
         cashCheck: norm.includes('cash kitna'),
       },
     };
@@ -908,7 +967,7 @@ function parseSingleClause(
 
   // Credit (udhaar) — check before bare sale when "udhaar" / "baaki" is present!
   if (/\b(udhaar|udhar|baaki|baki)\b/.test(norm)) {
-    const customer = extractCustomerPrefix(norm);
+    const customer = extractLeadingCustomer(norm, context);
     const items = extractItemLines(norm);
     const amt = extractAmountRupees(
       norm,
@@ -959,6 +1018,33 @@ function parseSingleClause(
     }
   }
 
+  // Implicit credit when a customer takes goods ("Sharma ji 400 rupee ka saman leke gayi" /
+  // "Sharma ji 2 kilo cheeni 200 rupaye ka leke gaye") without paying cash or UPI.
+  const TAKE_GOODS_RE =
+    /\b(?:(?:leke|lekar|lege)\s*(?:gaye|gayi|gaya|ja)?|le\s+(?:gaye|gayi|gaya)|(?:saman|saaman)\s+(?:liya|liye|gaye|gayi|gaya)|ka\s+(?:saman|saaman))\b/;
+  const explicitMode = detectMode(norm);
+  if (TAKE_GOODS_RE.test(norm) && !explicitMode) {
+    const customer = extractLeadingCustomer(norm, context);
+    const items = extractItemLines(norm);
+    const amt = extractAmountRupees(
+      norm,
+      items.map((l) => l.qty)
+    );
+    const amountPaise = amt !== undefined ? Math.round(amt * 100) : undefined;
+    if (customer || /\b(saman|saaman)\b/.test(norm)) {
+      return {
+        type: 'ADD_CREDIT',
+        confidence: customer && amountPaise !== undefined && amountPaise > 0 ? 0.92 : 0.78,
+        slots: {
+          customer,
+          amountPaise,
+          items: items.length > 0 ? items : undefined,
+          note: rawTranscript.trim(),
+        },
+      };
+    }
+  }
+
   // Record Sale (item lines or "bika" / "sale")
   const saleLines = extractItemLines(norm);
   if (/\b(bika|bike|bikri|sale|becha|bechi)\b/.test(norm) || saleLines.length > 0) {
@@ -966,8 +1052,12 @@ function parseSingleClause(
       norm,
       saleLines.map((l) => l.qty)
     );
-    const mode = detectMode(norm) ?? 'cash';
-    const customer = /\b(aaj)\b/.test(norm) ? undefined : extractCustomerPrefix(norm);
+    const mode = explicitMode ?? 'cash';
+    const customer = /\b(aaj)\b/.test(norm)
+      ? undefined
+      : explicitMode
+        ? extractLeadingCustomer(norm, context)
+        : extractCustomerPrefix(norm);
     return {
       type: 'RECORD_SALE',
       confidence: saleLines.length > 0 || amt !== undefined ? 0.92 : 0.72,
@@ -985,10 +1075,10 @@ function parseSingleClause(
 
 // Words that finish a ledger action ("...200 diye", "...90 cash", "...udhaar likho").
 const CLAUSE_END =
-  /\b(?:diye|diya|di|bheje|bheja|jama|mile|mila|udhaar|udhar|likho|likh do|likha|bika|bike|becha|bechi|cash|upi|nikale|nikala|kharcha|advance)$/;
+  /\b(?:diye|diya|di|bheje|bheja|jama|mile|mila|udhaar|udhar|likho|likh do|likha|bika|bike|becha|bechi|cash|upi|nikale|nikala|kharcha|advance|gaye|gayi|gaya|liya)$/;
 // Words that start or carry a ledger action on the right-hand side.
 const CLAUSE_ACTION =
-  /\b(?:diye|diya|di|bheje|bheja|jama|mile|mila|udhaar|udhar|baaki|baki|likho|bika|bike|becha|bechi|sale|nikale|nikala|kharcha|bill|advance)\b/;
+  /\b(?:diye|diya|di|bheje|bheja|jama|mile|mila|udhaar|udhar|baaki|baki|likho|bika|bike|becha|bechi|sale|nikale|nikala|kharcha|bill|advance|saman|saaman|leke|lekar|lege)\b/;
 
 /**
  * Splits "A aur B" into two clauses only when A is a finished action and B

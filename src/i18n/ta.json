@@ -95,6 +95,7 @@
     "helper_hisaab_reply": "{name}: முன்பணம் {advance}, விடுப்பு {absent} நாள், மீதி சம்பளம் {netSalary} ரூபாய்.",
     "supplier_payable_reply": "{supplier} க்கு {amount} ரூபாய் தர வேண்டும்.",
     "weekly_summary_reply": "இந்த வார விற்பனை {sales}, லாபம் {profit}, பெரிய செலவு {expense}, தாமத பாக்கி {overdue}.",
+    "hisaab_summary_reply": "{period} மொத்த கணக்கு: விற்பனை {sales} ரூபாய், ரொக்கம்/UPI {cashUpi} ரூபாய், கடன் {credit} ரூபாய், செலவு {expenses} ரூபாய், லாபம் {profit} ரூபாய்.",
     "cost_question_prompt": "{item} கொள்முதல் விலை என்ன?"
   },
   "reminders": {
@@ -449,6 +450,7 @@
   "settings": {
     "service_ai": "குரல் AI: {status}",
     "service_audio": "ஆடியோ STT: {status}",
+    "service_tts": "குரல் பதில் (TTS): {status}",
     "service_cloud": "கிளவுட் DB: {status}",
     "status_on": "இணைக்கப்பட்டது",
     "status_off": "ஆஃப்",
@@ -459,6 +461,8 @@
     "stt_browser": "உலாவி மைக்",
     "stt_cloud_missing": "Sarvam குரலை இயக்க .env இல் STT_FILE_PROVIDER=sarvam மற்றும் STT_FILE_API_KEY சேர்க்கவும்.",
     "voice_speed": "பேச்சு வேகம் ({rate}x)",
+    "tts_test": "குரலைச் சோதி",
+    "tts_test_sample": "வணக்கம், போல்முனீம் குரல் பதில் சரியாக வேலை செய்கிறது.",
     "fast_mode": "வேக முறை (₹500 வரை)",
     "fast_mode_help": "சிறிய தொகை, தெளிவான பெயர் என்றால் கேட்காமல் பதிவு; 10 வினாடி Undo உண்டு.",
     "native_digits": "தாய்மொழி எண்கள்",
@@ -545,5 +549,11 @@
     "low_stock": "மாவு: 2 மூட்டை மீதம்",
     "expiry": "தயிர் 2 நாளில் காலாவதி",
     "private": "இந்த ஃபோனில் மட்டும்"
+  },
+  "periods": {
+    "today": "இன்று",
+    "yesterday": "நேற்று",
+    "week": "இந்த வாரம்",
+    "month": "இந்த மாதம்"
   }
 }

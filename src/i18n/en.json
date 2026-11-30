@@ -95,6 +95,7 @@
     "helper_hisaab_reply": "{name}: advance {advance}, absent {absent} days, net salary Rs. {netSalary}.",
     "supplier_payable_reply": "Payable to {supplier} is Rs. {amount}.",
     "weekly_summary_reply": "Week sales {sales}, profit {profit}, top expense {expense}, overdue {overdue}.",
+    "hisaab_summary_reply": "{period}: total sales Rs. {sales} (cash or UPI {cashUpi}, credit {credit}), expenses Rs. {expenses}, net profit Rs. {profit}.",
     "cost_question_prompt": "What is the purchase cost of {item}?"
   },
   "reminders": {
@@ -449,6 +450,7 @@
   "settings": {
     "service_ai": "Voice AI: {status}",
     "service_audio": "Audio STT: {status}",
+    "service_tts": "Voice reply: {status}",
     "service_cloud": "Cloud DB: {status}",
     "status_on": "Connected",
     "status_off": "Off",
@@ -459,6 +461,8 @@
     "stt_browser": "Browser mic",
     "stt_cloud_missing": "Set STT_FILE_PROVIDER=sarvam and STT_FILE_API_KEY in .env to enable Sarvam voice input.",
     "voice_speed": "Voice speed ({rate}x)",
+    "tts_test": "Test voice",
+    "tts_test_sample": "Namaste, BolMunim voice reply is working.",
     "fast_mode": "Fast mode (up to ₹500)",
     "fast_mode_help": "Save small amounts for a clearly matched name without asking; the 10 s undo stays.",
     "native_digits": "Native script digits",
@@ -545,5 +549,11 @@
     "low_stock": "Atta: 2 bags left",
     "expiry": "Curd expires in 2 days",
     "private": "On this phone only"
+  },
+  "periods": {
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "week": "This week",
+    "month": "This month"
   }
 }
