@@ -175,11 +175,12 @@ export function phoneticKey(raw: string): string {
     .replace(/ee/g, 'i')
     .replace(/oo/g, 'u')
     .replace(/aa/g, 'a')
-    .replace(/w/g, 'v')
-    .replace(/z/g, 'j')
     // Devanagari transliteration vs. how owners typed the name:
     // वर्मा -> "varma" (Verma), गौडा -> "gauda" (Gowda).
+    // Normalize ow/au/ou before w -> v so "gowda" becomes "goda", not "govda".
     .replace(/ow|au|ou/g, 'o')
+    .replace(/w/g, 'v')
+    .replace(/z/g, 'j')
     .replace(/e/g, 'a')
     .replace(/(.)\1+/g, '$1');
 
@@ -214,6 +215,18 @@ const DEVANAGARI_LOANWORDS: [string, string][] = [
   ['रुपये', 'rupaye'],
   ['रुपए', 'rupaye'],
   ['रुपया', 'rupaye'],
+  ['रूपयों', 'rupaye'],
+  ['रूपये', 'rupaye'],
+  ['रूपए', 'rupaye'],
+  ['रूपया', 'rupaye'],
+  ['खाते', 'khate'],
+  ['खाता', 'khata'],
+  ['नाम', 'naam'],
+  ['ऐड', 'add'],
+  ['जोड़ो', 'jodo'],
+  ['जोड़', 'jod'],
+  ['नया', 'naya'],
+  ['नए', 'naye'],
   ['पैकेट', 'packet'],
   ['पाकेट', 'packet'],
   ['किलोग्राम', 'kilogram'],
@@ -354,6 +367,13 @@ const SPOKEN_WORD_CANON: Record<string, string> = {
   samaan: 'saman',
   lege: 'leke',
   rupee: 'rupaye',
+  roopaye: 'rupaye',
+  roopay: 'rupaye',
+  roopiya: 'rupaye',
+  roopiye: 'rupaye',
+  rupaiye: 'rupaye',
+  rupye: 'rupaye',
+  rupey: 'rupaye',
   udhar: 'udhaar',
   dilao: 'dilao',
   valon: 'walon',
@@ -462,12 +482,12 @@ const ENGLISH_REWRITES: [RegExp, string][] = [
   [/^remind (?:everyone|all) (?:who|with) .*?(\d+) days?.*$/, '$1 din se zyada baaki walon ko yaad dilao'],
   [/^(?:send (?:a )?reminder to|remind)\s+(.+)$/, '$1 ko yaad dilao'],
   // Credit: "add 350 credit for X", "give X 200 on credit", "X 200 rupees credit"
-  [/^(?:add|write|note|put|record)?\s*(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupees|rs)?\s+(?:on\s+)?credit\s+(?:for|to|in)\s+(.+)$/, '$2 ke $1 udhaar'],
-  [/^(?:gave|give)\s+(.+?)\s+(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupees|rs)?\s+(?:on\s+)?(?:credit|udhaar)$/, '$1 ke $2 udhaar'],
-  [/^(.+?)(?<!\b(?:ke|ka|ki|ko|ne))\s+(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupees|rs)?\s+(?:on\s+)?(?:credit|udhaar)$/, '$1 ke $2 udhaar'],
-  [/^(?:credit|udhaar)\s+(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupees|rs)?\s+(?:for|to)\s+(.+)$/, '$2 ke $1 udhaar'],
+  [/^(?:add|write|note|put|record)?\s*(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupaye|rupees|rs)?\s+(?:on\s+)?credit\s+(?:for|to|in|into)\s+(.+)$/, '$2 ke $1 udhaar'],
+  [/^(?:gave|give)\s+(.+?)\s+(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupaye|rupees|rs)?\s+(?:on\s+)?(?:credit|udhaar)$/, '$1 ke $2 udhaar'],
+  [/^(.+?)(?<!\b(?:ke|ka|ki|ko|ne))\s+(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupaye|rupees|rs)?\s+(?:on\s+)?(?:credit|udhaar)$/, '$1 ke $2 udhaar'],
+  [/^(?:credit|udhaar)\s+(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupaye|rupees|rs)?\s+(?:for|to|in|into)\s+(.+)$/, '$2 ke $1 udhaar'],
   // Payments: "received 200 from X", "X gave 200"
-  [/^(?:received|got|collected)\s+(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupees|rs)?\s+from\s+(.+?)(\s+(?:by|on|via|through)\s+(?:upi|cash|gpay|phonepe|paytm))?$/, '$2 ne $1 diye$3'],
+  [/^(?:received|got|collected)\s+(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupaye|rupees|rs)?\s+from\s+(.+?)(\s+(?:by|on|via|through)\s+(?:upi|cash|gpay|phonepe|paytm))?$/, '$2 ne $1 diye$3'],
   [/^(.+?)\s+(?:gave|paid|paid back|returned|sent)\s+(?:me\s+)?(.+)$/, '$1 ne $2 diye'],
   [/\b(?:by|on|via|through)\s+(upi|cash|gpay|phonepe|paytm)\b/, '$1'],
   // Stock
@@ -479,18 +499,27 @@ const ENGLISH_REWRITES: [RegExp, string][] = [
   [/\b(?:start (?:the )?day|good morning|morning briefing)\b/, 'aaj ka hisaab shuru'],
 ];
 
+const EXPENSE_HINT_RE = /\b(?:bijli|electricity|kiraya|rent|tankhwah|salary|gaadi|transport|bill|kharch|kharcha|expense)\b/;
+
 function rewriteEnglishPhrases(text: string): string {
   let out = text.replace(/\b(?:the|a|an|please|rupees only)\b/g, ' ').replace(/\s+/g, ' ').trim();
-  // Sarvam 'translate' (Tamil/Kannada -> English) phrasings
+  // Sarvam 'translate' (Tamil/Kannada -> English) & natural English add-money phrasings
   out = out
     .replace(/\bin (.+?) s name\b/g, 'for $1')
     .replace(/\b(?:debt|loan|dues?|borrowing)\b/g, 'credit')
     .replace(/\bas credit\b/g, 'credit')
+    .replace(/(?:\s+s|\s*'s)?\s+(?:account|ledger)\b/g, '')
     .replace(/\b(?:write|add|record|note|give|put)\s+credit\s+of\s+/g, 'add ')
-    .replace(/\b(?:write|add|record|note|put)\s+(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupees|rs)?\s+credit\s+(?:to|for|against|on)\s+/g, 'add $1 credit for ')
-    .replace(/^add\s+(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupees|rs)?\s+(?:to|for|against|on)\s+(.+)$/, 'add $1 credit for $2')
+    .replace(/\b(?:write|add|record|note|put)\s+(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupaye|rupees|rs)?\s+(?:credit|udhaar)\s+(?:to|for|against|on|in|into)\s+/g, 'add $1 credit for ')
+    .replace(/^(?:add|write|note|record|put)\s+(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupaye|rupees|rs)?\s+(?:to|for|against|on|in|into)\s+(.+)$/, 'add $1 credit for $2')
     .replace(/\s+/g, ' ')
     .trim();
+  const addNameFirst = out.match(
+    /^(?:add|write|note|record)\s+([a-z][a-z\s.]{1,35}?)\s+(?:(?:ka|ke|ki|ko)\s+)?(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupaye|rupees|rs)?(?:\s+(?:on\s+)?(?:credit|udhaar))?$/
+  );
+  if (addNameFirst && !EXPENSE_HINT_RE.test(addNameFirst[1])) {
+    out = `${addNameFirst[1].trim()} ke ${addNameFirst[2]} udhaar`;
+  }
   for (const [re, to] of ENGLISH_REWRITES) {
     out = out.replace(re, to);
   }

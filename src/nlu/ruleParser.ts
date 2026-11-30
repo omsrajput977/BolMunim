@@ -177,11 +177,16 @@ const KNOWN_UNITS = [
 const CONJUNCTION_WORDS = new Set(['aur', 'and', 'மற்றும்', 'ಮತ್ತು', 'आणि', 'और']);
 const STOP_ITEM_WORDS = new Set([
   'bika', 'bike', 'bikri', 'sale', 'udhaar', 'udhar', 'baaki', 'baki',
-  'likho', 'order', 'bhej', 'bhejo', 'delivery', 'karni', 'hai', 'hain', 'de', 'dijiye',
-  'le', 'gaye', 'gaya', 'gayi', 'liye', 'liya', 'jodo', 'jod', 'baad', 'denge', 'hua', 'hui', 'hue',
+  'likho', 'likh', 'add', 'karo', 'kar', 'note', 'write', 'order', 'bhej', 'bhejo',
+  'delivery', 'karni', 'hai', 'hain', 'de', 'dijiye',
+  'le', 'gaye', 'gaya', 'gayi', 'liye', 'liya', 'jodo', 'jod', 'daalo', 'dalo',
+  'chadhao', 'chadha', 'baad', 'denge', 'hua', 'hui', 'hue',
   'total', 'cash', 'upi', 'rupaye', 'rupees', 'rupee', 'rs', 'ka', 'ki', 'ke', 'ko',
   'se', 'di', 'diya', 'diye', 'aa', 'pack', 'nikal', 'nikale',
   'leke', 'lekar', 'lege', 'saman', 'saaman',
+  'naam', 'khate', 'khaate', 'khata', 'khaata', 'hisaab', 'hisab', 'account',
+  'mein', 'me', 'main', 'par', 'pe', 'for', 'to', 'in', 'into',
+  'customer', 'grahak', 'naya', 'naye', 'new',
 ]);
 
 function collectItemNameTokens(
@@ -290,9 +295,20 @@ const BARE_ITEM_WORDS = new Set([
   'dahi', 'haldi', 'tel', 'oil', 'bread', 'maggi', 'biscuit', 'agarbatti', 'tea', 'chai',
 ]);
 
+const LEADING_CUSTOMER_INTRO_RE =
+  /^(?:(?:1|ek)\s+)?(?:(?:naya|naye|new)\s+)?(?:customer|grahak)\s+/;
+
+const LEADING_CUSTOMER_ACTION_PREFIX_RE =
+  /^(?:(?:1|ek|koi|aaj|kal|parso|abhi|naya|naye|new|customer|grahak|add|write|note|put|record|likho|likh|jodo|jod|daalo|dalo|chadhao|chadha|udhaar|udhar|baaki|baki|khate|khaate|khata|khaata|hisaab|hisab|naam|mein|me|main|karo|for|to|in|into)\s+)+/;
+
+function stripCustomerIntro(norm: string): string {
+  return norm.replace(LEADING_CUSTOMER_INTRO_RE, '').trim();
+}
+
 function cleanCandidateCustomer(raw: string): string | undefined {
   const candidate = raw
-    .replace(/\b(aaj|kal|parso|abhi|ek|koi|customer|grahak)\b/g, ' ')
+    .replace(LEADING_CUSTOMER_ACTION_PREFIX_RE, ' ')
+    .replace(/\b(aaj|kal|parso|abhi|ek|koi|naya|naye|new|customer|grahak)\b/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (!candidate) return undefined;
@@ -303,21 +319,35 @@ function cleanCandidateCustomer(raw: string): string | undefined {
   return titleCaseName(candidate);
 }
 
-function extractCustomerPrefix(norm: string): string | undefined {
+function extractCustomerPrefix(
+  norm: string,
+  options?: { allowAccountPrepositions?: boolean }
+): string | undefined {
   // Matches "<Name> ke/ka/ki/ko/ne ..." before any digit so middle "ka" in
   // "Sharma ji 2 kilo cheeni 200 rupaye ka leke gaye" isn't grabbed as the name.
-  const beforeDigit = norm.split(/\d/)[0] ?? norm;
+  const withoutIntro = stripCustomerIntro(norm);
+  const beforeDigit = withoutIntro.split(/\d/)[0] ?? withoutIntro;
+  const prep = options?.allowAccountPrepositions
+    ? 'ke|ka|ki|ko|ne|par|pe|mein|me|main'
+    : 'ke|ka|ki|ko|ne';
   const match = beforeDigit.match(
-    /^([a-z\s.]{2,40}?)\s+(?:ke|ka|ki|ko|ne)\b/
+    new RegExp(`^([a-z\\s.]{2,40}?)\\s+(?:${prep})\\b`)
   );
   if (!match) return undefined;
   return cleanCandidateCustomer(match[1]);
 }
 
-function extractLeadingCustomer(norm: string, context?: RuleParserContext): string | undefined {
-  const explicit = extractCustomerPrefix(norm);
+function extractLeadingCustomer(
+  norm: string,
+  context?: RuleParserContext,
+  options?: { allowAccountPrepositions?: boolean }
+): string | undefined {
+  const explicit = extractCustomerPrefix(norm, options);
   if (explicit) return explicit;
-  const headMatch = norm.match(/^([a-z][a-z\s.]{1,35}?)\s+(?=\d|\b(?:saman|saaman)\b)/);
+  const withoutIntro = stripCustomerIntro(norm);
+  const headMatch = withoutIntro.match(
+    /^([a-z][a-z\s.]{1,35}?)\s+(?=\d|\b(?:saman|saaman)\b)/
+  );
   if (!headMatch) return undefined;
   const candidate = cleanCandidateCustomer(headMatch[1]);
   if (!candidate) return undefined;
@@ -333,13 +363,53 @@ function extractLeadingCustomer(norm: string, context?: RuleParserContext): stri
 
 /** "Sharma ji 500 ka saamaan le gaye" -> "Sharma ji" (name before the first number). */
 function extractLeadingName(norm: string): string | undefined {
-  const m = norm.match(/^([a-z][a-z\s.]{1,40}?)\s+(?:rs\s+)?\d/);
+  const withoutIntro = stripCustomerIntro(norm);
+  const m = withoutIntro.match(/^([a-z][a-z\s.]{1,40}?)\s+(?:rs\s+)?\d/);
   if (!m) return undefined;
-  const candidate = m[1].replace(/\b(aaj|kal|abhi|ek)\b/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!candidate || /^(kiska|kisko|kis|kaun|kya|kitna|din|aaj|ghar|is|sabse|maine|humne|hum|main)$/.test(candidate)) {
+  const candidate = m[1]
+    .replace(LEADING_CUSTOMER_ACTION_PREFIX_RE, ' ')
+    .replace(/\b(aaj|kal|abhi|ek|naya|naye|new|customer|grahak)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (
+    !candidate ||
+    /^(kiska|kisko|kis|kaun|kya|kitna|din|aaj|ghar|is|sabse|maine|humne|hum|main)$/.test(
+      candidate
+    )
+  ) {
     return undefined;
   }
   return titleCaseName(candidate);
+}
+
+function extractCreditCustomer(
+  norm: string,
+  context?: RuleParserContext
+): string | undefined {
+  const leading = extractLeadingCustomer(norm, context, {
+    allowAccountPrepositions: true,
+  });
+  if (leading) return leading;
+  const afterDigits = norm.replace(/^.*\d+(?:\.\d+)?\s*/, '').trim();
+  if (!afterDigits) return undefined;
+  const stripped = afterDigits
+    .replace(
+      /\b(?:rupaye|rupees|rupee|rs|udhaar|udhar|baaki|baki|likho|likh|add|karo|jodo|jod|daalo|dalo|chadhao|chadha|note|write|diya|diye|di|kar|do|dijiye)\b/g,
+      ' '
+    )
+    .replace(
+      /(?:\s+(?:ka|ke|ki|ko|ne|par|pe|mein|me|main|naam|khate|khaate|khata|khaata|account))+\s*$/,
+      ''
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!stripped) return undefined;
+  const candidate = cleanCandidateCustomer(stripped);
+  if (!candidate) return undefined;
+  if (context?.items?.some((it) => it.toLowerCase() === candidate.toLowerCase())) {
+    return undefined;
+  }
+  return candidate;
 }
 
 function extractAmountRupees(norm: string, excludeValues: number[] = []): number | undefined {
@@ -379,6 +449,41 @@ function isSupplierName(name: string, suppliers?: string[]): boolean {
     const sLower = s.toLowerCase();
     return sLower.includes(lower) || lower.includes(sLower.split(' ')[0]);
   });
+}
+
+function buildAddCreditIntent(
+  rawTranscript: string,
+  norm: string,
+  customer: string | undefined,
+  confidence: number
+): { intent: Intent; items: ParsedItemLine[]; amt: number | undefined } {
+  let items = extractItemLines(stripCustomerIntro(norm));
+  let amt = extractAmountRupees(
+    norm,
+    items.map((l) => l.qty)
+  );
+  if (amt === undefined && items.length > 0 && /\d/.test(norm)) {
+    // e.g. "300 jodo" is an amount, not 300 packets of "Jodo".
+    const fallbackAmt = extractAmountRupees(norm);
+    if (fallbackAmt !== undefined) {
+      amt = fallbackAmt;
+      items = [];
+    }
+  }
+  return {
+    items,
+    amt,
+    intent: {
+      type: 'ADD_CREDIT',
+      confidence,
+      slots: {
+        customer,
+        amountPaise: amt !== undefined ? Math.round(amt * 100) : undefined,
+        items: items.length > 0 ? items : undefined,
+        note: rawTranscript.trim(),
+      },
+    },
+  };
 }
 
 function parseSingleClause(
@@ -978,84 +1083,55 @@ function parseSingleClause(
 
   // Credit (udhaar) — check before bare sale when "udhaar" / "baaki" is present!
   if (/\b(udhaar|udhar|baaki|baki)\b/.test(norm)) {
-    const customer = extractLeadingCustomer(norm, context);
-    const items = extractItemLines(norm);
-    const amt = extractAmountRupees(
-      norm,
-      items.map((l) => l.qty)
-    );
-    const amountPaise = amt !== undefined ? Math.round(amt * 100) : undefined;
+    const customer = extractCreditCustomer(norm, context);
+    const built = buildAddCreditIntent(rawTranscript, norm, customer, 0.95);
+    const ok = Boolean(customer && built.amt !== undefined && built.amt > 0);
     return {
-      type: 'ADD_CREDIT',
-      confidence: customer && amountPaise !== undefined && amountPaise > 0 ? 0.95 : 0.78,
-      slots: {
-        customer,
-        amountPaise,
-        items: items.length > 0 ? items : undefined,
-        note: rawTranscript.trim(),
-      },
+      ...built.intent,
+      confidence: ok ? 0.95 : 0.78,
     };
   }
 
-  // "...300 ka saamaan diya, paise baad mein denge" / "khate mein 300 jod do":
-  // goods now, money later = udhaar.
-  if (
-    (/\bbaad (?:mein|me|main)\b.*\b(?:denge|dega|degi|dunga|de denge|chukayenge)\b/.test(norm) ||
-      /\b(?:khate|khaate|khata|khaata|hisaab|hisab) (?:mein|me|main)\b.*\b(?:jodo|jod|likho|likh|daalo|dalo|chadhao|chadha)\b/.test(norm)) &&
-    /\d/.test(norm)
-  ) {
-    const customer = extractCustomerPrefix(norm) ?? extractLeadingName(norm);
-    let items = extractItemLines(norm);
-    let amt = extractAmountRupees(norm, items.map((l) => l.qty));
-    if (amt === undefined) {
-      // "300 jodo" is an amount, not 300 packets of "Jodo".
-      amt = extractAmountRupees(norm);
-      items = [];
-    }
-    if (customer && amt !== undefined) {
-      return {
-        type: 'ADD_CREDIT',
-        confidence: 0.9,
-        slots: {
-          customer,
-          amountPaise: Math.round(amt * 100),
-          items: items.length > 0 ? items : undefined,
-          note: rawTranscript.trim(),
-        },
-      };
-    }
-  }
-
-  // Natural speech for credit: "Pande ji ne (mujhse) 300 liye", "Sharma ji 500 ka
-  // saamaan le gaye", "Gupta ji ne 200 ka maal uthaya", "sharmaji 400 rupee ka saman leke gayi".
-  // Customer took goods or cash without paying cash/UPI -> udhaar.
+  // Natural Hindi/Hinglish credit: "baad mein denge", "khate mein ... add/jod do",
+  // goods/cash taken without paying ("liye", "leke gaye", "uthaya"), or
+  // direct add/likho rupee for any customer ("pandeyji ka 300 add karo", "pandeyji ke naam 300 likho").
   const explicitMode = detectMode(norm);
-  if (
-    (/\b(?:liye|liya|li|lie|(?:leke|lekar|lege|le)\s*(?:gaye|gayi|gaya|gae|liye|liya|ja)|(?:saman|saaman)\s+(?:liya|liye|gaye|gayi|gaya)|uthaya|uthaye|uthaaya)\b/.test(norm) ||
+  const hasPaymentVerb = /\b(diye|diya|bheje|bheja|jama|mila|mile|paid|received)\b/.test(norm);
+  const hasCreditVerb =
+    /\b(?:add(?:\s+karo?)?|likho|likh|jodo|jod|daalo|dalo|chadhao|chadha|note(?:\s+karo?)?)\b/.test(
+      norm
+    );
+  const isDeferredOrAccount =
+    /\bbaad (?:mein|me|main)\b.*\b(?:denge|dega|degi|dunga|de denge|chukayenge)\b/.test(norm) ||
+    /\b(?:khate|khaate|khata|khaata|hisaab|hisab) (?:mein|me|main)\b.*\b(?:add|jodo|jod|likho|likh|daalo|dalo|chadhao|chadha)\b/.test(
+      norm
+    );
+  const isCreditByTake =
+    (/\b(?:liye|liya|li|lie|(?:leke|lekar|lege|le)\s*(?:gaye|gayi|gaya|gae|liye|liya|ja)|(?:saman|saaman)\s+(?:liya|liye|gaye|gayi|gaya)|uthaya|uthaye|uthaaya)\b/.test(
+      norm
+    ) ||
       /\bka\s+(?:saman|saaman)\b/.test(norm)) &&
-    !/\b(?:advance|ghar|apne liye|personal|wapas|vapas)\b/.test(norm) &&
-    !explicitMode &&
-    /\d/.test(norm)
-  ) {
-    const customer = extractLeadingCustomer(norm, context) ?? extractLeadingName(norm);
-    let items = extractItemLines(norm);
-    let amt = extractAmountRupees(norm, items.map((l) => l.qty));
-    if (amt === undefined) {
-      // "300 jodo" is an amount, not 300 packets of "Jodo".
-      amt = extractAmountRupees(norm);
-      items = [];
+    !/\b(?:advance|ghar|apne liye|personal|wapas|vapas)\b/.test(norm);
+
+  if (!explicitMode && /\d/.test(norm)) {
+    const customer =
+      extractCreditCustomer(norm, context) ??
+      extractLeadingName(norm);
+
+    if (isDeferredOrAccount || isCreditByTake) {
+      const conf = isCreditByTake ? (customer ? 0.92 : 0.78) : 0.9;
+      const built = buildAddCreditIntent(rawTranscript, norm, customer, conf);
+      const hasSaman = isCreditByTake && /\b(saman|saaman)\b/.test(norm);
+      if ((customer || hasSaman) && built.amt !== undefined) {
+        return built.intent;
+      }
     }
-    if ((customer || /\b(saman|saaman)\b/.test(norm)) && amt !== undefined) {
-      return {
-        type: 'ADD_CREDIT',
-        confidence: customer ? 0.92 : 0.78,
-        slots: {
-          customer,
-          amountPaise: Math.round(amt * 100),
-          items: items.length > 0 ? items : undefined,
-          note: rawTranscript.trim(),
-        },
-      };
+
+    if (!hasPaymentVerb && hasCreditVerb && customer) {
+      const built = buildAddCreditIntent(rawTranscript, norm, customer, 0.91);
+      if (built.items.length === 0 && built.amt !== undefined && built.amt > 0) {
+        return built.intent;
+      }
     }
   }
 

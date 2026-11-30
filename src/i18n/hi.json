@@ -62,6 +62,7 @@
     "ask_supplier": "किस सप्लायर को?",
     "disambiguate": "{a} जी या {b} जी?",
     "new_customer": "नया ग्राहक {name}, जोड़ूँ?",
+    "new_customer_action": "नया ग्राहक: {action}",
     "new_item": "नया सामान {name}, जोड़ूँ?",
     "high_amount": "{amount_words} रुपये, सही?",
     "duplicate": "अभी ही लिखा था। दोबारा लिखूँ?",

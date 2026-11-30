@@ -98,6 +98,12 @@ function stripHonorificsRaw(raw: string): string {
     .trim();
 }
 
+const MATCH_THRESHOLD = 0.76;
+
+function isPhoneticVowel(ch: string): boolean {
+  return ch === 'a' || ch === 'i' || ch === 'u' || ch === 'o';
+}
+
 export function scoreNameMatch(query: string, candidate: string): number {
   const qOrig = query.trim().toLowerCase();
   const cOrig = candidate.trim().toLowerCase();
@@ -122,9 +128,38 @@ export function scoreNameMatch(query: string, candidate: string): number {
   const maxLen = Math.max(qRaw.length, cRaw.length);
   const levSim = maxLen > 0 ? 1 - levenshtein(qRaw, cRaw) / maxLen : 0;
 
-  // Blend phonetic and raw similarity so exact phonetic matches score high (>=0.94)
+  // Blend phonetic and raw similarity so exact phonetic matches score high (>=0.86)
   // while close pairs (Sarda vs Sharma & Sharda) stay within 0.1 for safe disambiguation.
-  const blended = 0.55 * phonJaro + 0.3 * rawJaro + 0.15 * levSim;
+  let blended = 0.55 * phonJaro + 0.3 * rawJaro + 0.15 * levSim;
+
+  if (qPhon && cPhon && qPhon !== cPhon) {
+    // Differing initial consonants (e.g. Varma vs Sarma, Sita vs Anita) rarely denote the same person.
+    if (
+      qPhon[0] !== cPhon[0] &&
+      (!isPhoneticVowel(qPhon[0]) || !isPhoneticVowel(cPhon[0]))
+    ) {
+      blended *= 0.78;
+    }
+
+    // Prevent multi-word queries ("Ankit Pandey") from matching unrelated short aliases ("Anita").
+    const qWords = qPhon.split(/\s+/).filter(Boolean);
+    const cWords = cPhon.split(/\s+/).filter(Boolean);
+    if (
+      qWords.length !== cWords.length &&
+      !qWords.some((qw) => cWords.includes(qw))
+    ) {
+      blended *= 0.85;
+    }
+
+    // Cap score when phonetic strings differ by multiple edits across a short name
+    // (e.g. Pandey vs Patil, Pathak vs Patil, Anil vs Anita) so new customers aren't hijacked.
+    const phonLev = levenshtein(qPhon, cPhon);
+    const maxPhon = Math.max(qPhon.length, cPhon.length);
+    if (phonLev >= 2 && maxPhon > 0 && phonLev / maxPhon > 0.28) {
+      blended = Math.min(blended, 1 - phonLev / maxPhon + 0.12);
+    }
+  }
+
   return Math.max(0, Math.min(1, blended));
 }
 
@@ -167,7 +202,7 @@ function resolveGeneric<T extends { id: string; name: string; aliases?: string[]
       }
 
       // Small context bias for recent/frequent when scores are close
-      if (best >= 0.65) {
+      if (best >= MATCH_THRESHOLD) {
         if (recentSet.has(entity.id)) best = Math.min(1, best + 0.015);
         if (frequentSet.has(entity.id)) best = Math.min(1, best + 0.01);
       }
@@ -176,7 +211,7 @@ function resolveGeneric<T extends { id: string; name: string; aliases?: string[]
     })
     .sort((a, b) => b.score - a.score);
 
-  if (scored.length === 0 || scored[0].score < 0.6) {
+  if (scored.length === 0 || scored[0].score < MATCH_THRESHOLD) {
     return {
       status: 'new',
       rawName: cleaned,
@@ -188,9 +223,9 @@ function resolveGeneric<T extends { id: string; name: string; aliases?: string[]
   const second = scored[1];
 
   // Disambiguate when two candidates are within 0.1 of each other (and second is plausible)
-  if (second && second.score >= 0.6 && top.score - second.score <= 0.1) {
+  if (second && second.score >= MATCH_THRESHOLD && top.score - second.score <= 0.1) {
     const closeCandidates = scored
-      .filter((c) => top.score - c.score <= 0.1 && c.score >= 0.6)
+      .filter((c) => top.score - c.score <= 0.1 && c.score >= MATCH_THRESHOLD)
       .slice(0, 3);
     return {
       status: 'ambiguous',
@@ -198,7 +233,7 @@ function resolveGeneric<T extends { id: string; name: string; aliases?: string[]
     };
   }
 
-  if (top.score >= 0.6) {
+  if (top.score >= MATCH_THRESHOLD) {
     return {
       status: 'matched',
       entity: top.entity,

@@ -852,6 +852,24 @@ async function prepareIntentForDialogue(
         navigateTo: `/customers/${res.entity.id}`,
       };
     }
+
+    const zeroReply = t(lang, 'replies.balance_zero_reply', { name: res.rawName });
+    return {
+      snapshot: {
+        ...prev,
+        state: 'SPEAKING',
+        pending: null,
+        lastSpokenText: zeroReply,
+        lastParseResult: parsed,
+        consecutiveErrors: 0,
+        lastQueryResult: {
+          title: res.rawName,
+          body: zeroReply,
+        },
+      },
+      speakText: zeroReply,
+      didSave: false,
+    };
   }
 
   if (intent.type === 'DAY_BRIEFING') {
@@ -1395,6 +1413,7 @@ async function prepareIntentForDialogue(
 
   // --- WRITE INTENTS (slot checks, entity resolution, risk rules, confirm) ---
   let resolvedCustomer: Customer | undefined;
+  let newCustomerName: string | undefined;
   let resolvedHelper: Helper | undefined;
   let resolvedLines: ResolvedLineInput[] | undefined;
 
@@ -1465,29 +1484,10 @@ async function prepareIntentForDialogue(
     }
 
     if (res.status === 'new') {
-      const reply = t(lang, 'replies.new_customer', { name: res.rawName });
-      return {
-        snapshot: {
-          ...prev,
-          state: 'AWAITING_CONFIRM',
-          pending: {
-            intent,
-            parsed,
-            confirmKind: 'new_customer',
-            readBackText: reply,
-            newEntityName: res.rawName,
-            newEntityType: 'customer',
-            entityName: res.rawName,
-            source,
-          },
-          lastSpokenText: reply,
-          lastParseResult: parsed,
-        },
-        speakText: reply,
-        didSave: false,
-      };
+      newCustomerName = res.rawName;
+    } else {
+      resolvedCustomer = res.entity;
     }
-    resolvedCustomer = res.entity;
   }
 
   if (!resolvedCustomer && intent.type === 'RECORD_SALE' && typeof intent.slots.customer === 'string' && intent.slots.customer.trim()) {
@@ -1563,6 +1563,9 @@ async function prepareIntentForDialogue(
           confirmKind: 'standard',
           readBackText: reply,
           missingSlot: 'amount',
+          entityName: resolvedCustomer?.name ?? newCustomerName,
+          newEntityName: newCustomerName,
+          newEntityType: newCustomerName ? 'customer' : undefined,
           resolvedCustomer,
           resolvedLines,
           source,
@@ -1713,11 +1716,13 @@ async function prepareIntentForDialogue(
   }
 
   // Standard read-back templates
+  const customerDisplayName =
+    resolvedCustomer?.name ?? newCustomerName ?? String(intent.slots.customer ?? '').trim();
   if (!readBackText) {
     switch (intent.type) {
       case 'ADD_CREDIT':
         readBackText = t(lang, 'replies.confirm_credit', {
-          name: resolvedCustomer?.name ?? String(intent.slots.customer ?? ''),
+          name: customerDisplayName,
           amount: rupees,
         });
         break;
@@ -1727,7 +1732,7 @@ async function prepareIntentForDialogue(
           : 0;
         const nextBal = Math.max(0, Math.round((curBal - (amountPaise ?? 0)) / 100));
         readBackText = t(lang, 'replies.confirm_payment', {
-          name: resolvedCustomer?.name ?? '',
+          name: customerDisplayName,
           amount: rupees,
           balance: nextBal,
         });
@@ -1759,13 +1764,13 @@ async function prepareIntentForDialogue(
       case 'SET_CUSTOMER_INFO':
         if (intent.slots.phone) {
           readBackText = t(lang, 'replies.confirm_customer_phone', {
-            name: resolvedCustomer?.name ?? '',
+            name: customerDisplayName,
             phone: formatPhoneGrouped(String(intent.slots.phone)),
           });
         } else {
           const targetLang = (intent.slots.language as Lang) ?? 'hi';
           readBackText = t(lang, 'replies.confirm_customer_lang', {
-            name: resolvedCustomer?.name ?? '',
+            name: customerDisplayName,
             lang: getLangDisplayName(targetLang),
           });
         }
@@ -1784,25 +1789,25 @@ async function prepareIntentForDialogue(
         break;
       case 'PROMISE_TO_PAY':
         readBackText = t(lang, 'replies.confirm_promise', {
-          name: resolvedCustomer?.name ?? '',
+          name: customerDisplayName,
           date: String(intent.slots.date ?? ''),
         });
         break;
       case 'WRITE_OFF':
         readBackText = t(lang, 'replies.confirm_write_off', {
-          name: resolvedCustomer?.name ?? '',
+          name: customerDisplayName,
           amount: rupees,
         });
         break;
       case 'SET_CREDIT_LIMIT':
         readBackText = t(lang, 'replies.confirm_credit_limit', {
-          name: resolvedCustomer?.name ?? '',
+          name: customerDisplayName,
           amount: rupees,
         });
         break;
       case 'OPT_OUT_REMINDERS':
         readBackText = t(lang, 'replies.confirm_opt_out', {
-          name: resolvedCustomer?.name ?? '',
+          name: customerDisplayName,
         });
         break;
       case 'CREATE_ORDER': {
@@ -1810,7 +1815,7 @@ async function prepareIntentForDialogue(
           (intent.slots.lines as { name: string; qty: number; unit: Unit }[] | undefined) ?? [];
         const itemsText = orderLines.map((l) => `${l.qty} ${l.unit} ${l.name}`).join(', ');
         readBackText = t(lang, 'replies.confirm_order', {
-          name: resolvedCustomer?.name ?? '',
+          name: customerDisplayName,
           items: itemsText || 'order',
           amount: rupees,
         });
@@ -1818,13 +1823,13 @@ async function prepareIntentForDialogue(
       }
       case 'UPDATE_ORDER_STATUS':
         readBackText = t(lang, 'replies.confirm_order_status', {
-          name: resolvedCustomer?.name ?? '',
+          name: customerDisplayName,
           status: String(intent.slots.status ?? ''),
         });
         break;
       case 'REPEAT_ORDER':
         readBackText = t(lang, 'replies.confirm_order_status', {
-          name: resolvedCustomer?.name ?? '',
+          name: customerDisplayName,
           status: 'REPEAT',
         });
         break;
@@ -1952,10 +1957,14 @@ async function prepareIntentForDialogue(
         break;
       default:
         readBackText = t(lang, 'replies.confirm_credit', {
-          name: resolvedCustomer?.name ?? '',
+          name: customerDisplayName,
           amount: rupees,
         });
     }
+  }
+
+  if (newCustomerName && readBackText) {
+    readBackText = t(lang, 'replies.new_customer_action', { action: readBackText });
   }
 
   const pending: PendingAction = {
@@ -1966,11 +1975,16 @@ async function prepareIntentForDialogue(
     amountPaise,
     amountWords,
     entityName:
-      resolvedCustomer?.name ?? resolvedSupplier?.name ?? resolvedHelper?.name,
+      resolvedCustomer?.name ??
+      newCustomerName ??
+      resolvedSupplier?.name ??
+      resolvedHelper?.name,
     resolvedCustomer,
     resolvedSupplier,
     resolvedHelper,
     resolvedLines,
+    newEntityName: newCustomerName,
+    newEntityType: newCustomerName ? 'customer' : undefined,
     creditWarningText,
     remainingIntents: ctx.remainingIntents,
     source,
@@ -2061,49 +2075,25 @@ async function confirmPendingActionCore(
     };
   }
 
-  // Handle New Customer creation confirmation -> continue original intent!
-  if (pending.confirmKind === 'new_customer' && pending.newEntityName) {
-    const newCustomer: Customer = {
-      id: ulid(),
-      name: pending.newEntityName,
-      aliases: [],
-      language: lang,
-      remindersOptOut: false,
-      createdAt: nowIso,
-      archived: false,
-      updatedAt: nowIso,
-    };
-    await putWithOutbox(db, 'customers', newCustomer);
-
-    const [customers, items, suppliers, helpers, entries] = await Promise.all([
-      db.customers.toArray(),
-      db.items.toArray(),
-      db.suppliers.toArray(),
-      db.helpers.toArray(),
-      db.ledgerEntries.toArray(),
-    ]);
-
-    return prepareIntentForDialogue(db, prev, pending.intent, pending.parsed, {
-      shop,
-      lang,
-      settings: shop?.settings ?? {
-        fastMode: false,
-        highAmountThresholdPaise: 1000000,
-        overdueAfterDays: 7,
-        reminderQuietHours: { from: '21:00', to: '08:00' },
-        maxRemindersPerWeek: 1,
-        voiceRate: 0.9,
-        targetMarginPct: 15,
-      },
-      customers,
-      items,
-      suppliers,
-      helpers,
-      entries,
-      enteredBy,
-      nowDate,
-      source,
-    });
+  // Create a confirmed new customer in the same step before recording the entry.
+  let customer = pending.resolvedCustomer;
+  if (!customer && pending.newEntityName && pending.newEntityType === 'customer') {
+    const existing = resolveCustomer(pending.newEntityName, await db.customers.toArray());
+    if (existing.status === 'matched') {
+      customer = existing.entity;
+    } else {
+      customer = {
+        id: ulid(),
+        name: pending.newEntityName,
+        aliases: [],
+        language: lang,
+        remindersOptOut: false,
+        createdAt: nowIso,
+        archived: false,
+        updatedAt: nowIso,
+      };
+      await putWithOutbox(db, 'customers', customer);
+    }
   }
 
   const logId = ulid();
@@ -2125,10 +2115,10 @@ async function confirmPendingActionCore(
 
   switch (pending.intent.type) {
     case 'ADD_CREDIT':
-      if (!pending.resolvedCustomer) break;
+      if (!customer) break;
       result = await commitAddCredit(db, {
-        customerId: pending.resolvedCustomer.id,
-        customerName: pending.resolvedCustomer.name,
+        customerId: customer.id,
+        customerName: customer.name,
         amountPaise: effectiveAmount,
         lines: pending.resolvedLines,
         note: String(pending.intent.slots.note ?? pending.parsed.transcript),
@@ -2139,10 +2129,10 @@ async function confirmPendingActionCore(
       break;
 
     case 'RECORD_PAYMENT':
-      if (!pending.resolvedCustomer) break;
+      if (!customer) break;
       result = await commitRecordPayment(db, {
-        customerId: pending.resolvedCustomer.id,
-        customerName: pending.resolvedCustomer.name,
+        customerId: customer.id,
+        customerName: customer.name,
         amountPaise: effectiveAmount,
         mode: (pending.intent.slots.mode as 'cash' | 'upi') ?? 'cash',
         note: pending.parsed.transcript,
@@ -2156,7 +2146,7 @@ async function confirmPendingActionCore(
       result = await commitRecordSale(db, {
         amountPaise: effectiveAmount,
         mode: (pending.intent.slots.mode as 'cash' | 'upi') ?? 'cash',
-        customerId: pending.resolvedCustomer?.id,
+        customerId: customer?.id,
         lines: pending.resolvedLines,
         note: pending.parsed.transcript,
         enteredBy,
@@ -2188,17 +2178,17 @@ async function confirmPendingActionCore(
       break;
 
     case 'SET_CUSTOMER_INFO':
-      if (pending.resolvedCustomer) {
+      if (customer) {
         const updated: Customer = {
-          ...pending.resolvedCustomer,
+          ...customer,
           phone:
             typeof pending.intent.slots.phone === 'string'
               ? pending.intent.slots.phone
-              : pending.resolvedCustomer.phone,
+              : customer.phone,
           language:
             typeof pending.intent.slots.language === 'string'
               ? (pending.intent.slots.language as Lang)
-              : pending.resolvedCustomer.language,
+              : customer.language,
           updatedAt: nowIso,
         };
         await putWithOutbox(db, 'customers', updated);
@@ -2250,10 +2240,10 @@ async function confirmPendingActionCore(
     }
 
     case 'PROMISE_TO_PAY':
-      if (pending.resolvedCustomer && typeof pending.intent.slots.date === 'string') {
+      if (customer && typeof pending.intent.slots.date === 'string') {
         await setCustomerPromiseToPay(
           db,
-          pending.resolvedCustomer.id,
+          customer.id,
           pending.intent.slots.date,
           effectiveAmount > 0 ? effectiveAmount : undefined
         );
@@ -2261,9 +2251,9 @@ async function confirmPendingActionCore(
       break;
 
     case 'WRITE_OFF':
-      if (pending.resolvedCustomer && effectiveAmount > 0) {
+      if (customer && effectiveAmount > 0) {
         const wGroupId = await commitWriteOff(db, {
-          customerId: pending.resolvedCustomer.id,
+          customerId: customer.id,
           amountPaise: effectiveAmount,
           note: pending.parsed.transcript,
           enteredBy,
@@ -2281,14 +2271,14 @@ async function confirmPendingActionCore(
       break;
 
     case 'SET_CREDIT_LIMIT':
-      if (pending.resolvedCustomer && effectiveAmount > 0) {
-        await setCustomerCreditLimit(db, pending.resolvedCustomer.id, effectiveAmount);
+      if (customer && effectiveAmount > 0) {
+        await setCustomerCreditLimit(db, customer.id, effectiveAmount);
       }
       break;
 
     case 'OPT_OUT_REMINDERS':
-      if (pending.resolvedCustomer) {
-        await setCustomerReminderOptOut(db, pending.resolvedCustomer.id, true);
+      if (customer) {
+        await setCustomerReminderOptOut(db, customer.id, true);
       }
       break;
 
@@ -2297,9 +2287,9 @@ async function confirmPendingActionCore(
         (pending.intent.slots.lines as { name: string; qty: number; unit: Unit }[] | undefined) ??
         [];
       await createCustomerOrder(db, {
-        customerId: pending.resolvedCustomer?.id,
+        customerId: customer?.id,
         customerNameRaw:
-          pending.resolvedCustomer?.name ?? String(pending.intent.slots.customer ?? 'Customer'),
+          customer?.name ?? String(pending.intent.slots.customer ?? 'Customer'),
         source: 'owner_voice',
         transcript: pending.parsed.transcript,
         rawLines,
@@ -2323,10 +2313,10 @@ async function confirmPendingActionCore(
     }
 
     case 'UPDATE_ORDER_STATUS':
-      if (pending.resolvedCustomer) {
+      if (customer) {
         const custOrders = await db.customerOrders
           .where('customerId')
-          .equals(pending.resolvedCustomer.id)
+          .equals(customer.id)
           .toArray();
         const latest = custOrders.sort(
           (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
@@ -2344,8 +2334,8 @@ async function confirmPendingActionCore(
       break;
 
     case 'REPEAT_ORDER':
-      if (pending.resolvedCustomer) {
-        await repeatCustomerOrder(db, pending.resolvedCustomer, enteredBy, nowIso);
+      if (customer) {
+        await repeatCustomerOrder(db, customer, enteredBy, nowIso);
       }
       break;
 
@@ -2564,7 +2554,7 @@ async function confirmPendingActionCore(
       didSave: true,
       savedGroupId: result.groupId,
       recentSave: {
-        customerId: pending.resolvedCustomer?.id,
+        customerId: customer?.id,
         amountPaise: effectiveAmount,
         type: pending.intent.type,
         atMs: nowDate.getTime(),
@@ -2589,7 +2579,7 @@ async function confirmPendingActionCore(
     savedGroupId: result?.groupId,
     recentSave: result
       ? {
-          customerId: pending.resolvedCustomer?.id,
+          customerId: customer?.id,
           amountPaise: effectiveAmount,
           type: pending.intent.type,
           atMs: nowDate.getTime(),

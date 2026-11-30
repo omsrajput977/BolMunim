@@ -5,7 +5,7 @@ import { resolveCustomer } from '@/nlu/resolver';
 import { sarvamModeFor } from '@/voice/sarvamMode';
 import { coerceLlmShape, guardLlmResult } from '@/nlu/llmClient';
 import { BolMunimDB } from '@/db/schema';
-import { seedDatabase } from '@/data/seed';
+import { generateSeedDataset, seedDatabase } from '@/data/seed';
 import {
   confirmPendingAction,
   createInitialDialogueSnapshot,
@@ -172,6 +172,63 @@ const CASES: Case[] = [
       customer: 'Sharma ji',
     },
   },
+  {
+    say: 'pandeyji ka 300 rupee udhar likho',
+    intent: 'ADD_CREDIT',
+    slots: { customer: 'Pandey ji', amountPaise: 30000 },
+  },
+  {
+    say: 'पाण्डेय जी का 300 रूपये उधार लिखो',
+    intent: 'ADD_CREDIT',
+    slots: { customer: 'Pandey ji', amountPaise: 30000 },
+  },
+  {
+    say: 'pandeyji ka 300 add karo',
+    intent: 'ADD_CREDIT',
+    slots: { customer: 'Pandey ji', amountPaise: 30000 },
+  },
+  {
+    say: 'pandeyji ke 300 rupaye add kar do',
+    intent: 'ADD_CREDIT',
+    slots: { customer: 'Pandey ji', amountPaise: 30000 },
+  },
+  {
+    say: 'add 300 rupee for pandeyji',
+    lang: 'en',
+    intent: 'ADD_CREDIT',
+    slots: { customer: 'Pandey ji', amountPaise: 30000 },
+  },
+  {
+    say: 'add 300 rs in pandeyji account',
+    lang: 'en',
+    intent: 'ADD_CREDIT',
+    slots: { customer: 'Pandey ji', amountPaise: 30000 },
+  },
+  {
+    say: 'add pandeyji 300 rupee',
+    intent: 'ADD_CREDIT',
+    slots: { customer: 'Pandey ji', amountPaise: 30000 },
+  },
+  {
+    say: 'pandeyji ke naam 300 likho',
+    intent: 'ADD_CREDIT',
+    slots: { customer: 'Pandey ji', amountPaise: 30000 },
+  },
+  {
+    say: 'pandeyji ke khate me 300 add karo',
+    intent: 'ADD_CREDIT',
+    slots: { customer: 'Pandey ji', amountPaise: 30000 },
+  },
+  {
+    say: '300 rupee udhar likho pandeyji ka',
+    intent: 'ADD_CREDIT',
+    slots: { customer: 'Pandey ji', amountPaise: 30000 },
+  },
+  {
+    say: 'ek naya customer pandeyji ka 300 rupee udhar likho',
+    intent: 'ADD_CREDIT',
+    slots: { customer: 'Pandey ji', amountPaise: 30000 },
+  },
 ];
 
 describe('spoken forms from real browser recognisers', () => {
@@ -187,10 +244,12 @@ describe('spoken forms from real browser recognisers', () => {
   }
 });
 
-describe('transliterated names find existing customers', () => {
+describe('transliterated names find existing customers without hijacking new names', () => {
   const shopCustomers = ['Sharma ji', 'Verma ji', 'Gupta ji', 'Patil kaka', 'Gowda anna', 'Sunita'].map(
     (name, i) => ({ id: `c${i}`, name, updatedAt: '2026-01-01T00:00:00Z' }) as unknown as Customer
   );
+  const seededCustomers = generateSeedDataset(new Date('2026-11-29T06:00:00.000Z')).customers;
+
   for (const [heard, expected] of [
     ['Varma ji', 'Verma ji'],
     ['Sharma ji', 'Sharma ji'],
@@ -202,6 +261,22 @@ describe('transliterated names find existing customers', () => {
       const res = resolveCustomer(heard, shopCustomers);
       expect(res.status).toBe('matched');
       if (res.status === 'matched') expect(res.entity.name).toBe(expected);
+    });
+  }
+
+  for (const newName of [
+    'Pandey ji',
+    'Pande ji',
+    'Ankit Pandey',
+    'Tiwari ji',
+    'Pathak ji',
+    'Anil',
+    'Geeta',
+    'Rahul Sharma',
+  ]) {
+    it(`treats unseen customer "${newName}" as new against seeded customers`, () => {
+      const res = resolveCustomer(newName, seededCustomers);
+      expect(res.status).toBe('new');
     });
   }
 });
@@ -290,6 +365,62 @@ describe('everyday Hinglish voice context turns against khata ledger', () => {
     expect(getStockOnHand(await db.stockMovements.toArray(), cheeni.id)).toBe(
       (cheeniBefore ?? 0) - 2
     );
+
+    await db.delete();
+  });
+
+  it('adds credit for a new customer ("pandeyji ka 300 rupee udhar likho") in one confirm step and handles zero query', async () => {
+    const db = new BolMunimDB(`test-new-customer-credit-${Date.now()}`);
+    const refDate = new Date('2026-11-29T06:00:00.000Z');
+    await seedDatabase(db, refDate);
+
+    // Querying an unseen customer must respond cleanly instead of falling through to a write flow
+    const zeroTurn = await processTranscriptTurn(
+      db,
+      createInitialDialogueSnapshot(),
+      'tiwariji ka kitna baaki hai',
+      { nowDate: refDate }
+    );
+    expect(zeroTurn.snapshot.state).toBe('SPEAKING');
+    expect(zeroTurn.didSave).toBe(false);
+    expect(zeroTurn.speakText).toContain('Tiwari ji');
+
+    // New customer credit must go straight to confirmation showing name + Rs. 300, not mis-match Patil/Anita
+    const turn = await processTranscriptTurn(
+      db,
+      createInitialDialogueSnapshot(),
+      'pandeyji ka 300 rupee udhar likho',
+      { nowDate: refDate }
+    );
+    expect(turn.snapshot.state).toBe('AWAITING_CONFIRM');
+    expect(turn.snapshot.pending?.newEntityName).toBe('Pandey ji');
+    expect(turn.snapshot.pending?.entityName).toBe('Pandey ji');
+    expect(turn.snapshot.pending?.amountPaise).toBe(30000);
+    expect(turn.speakText).toContain('नया ग्राहक');
+    expect(turn.speakText).toContain('Pandey ji');
+    expect(turn.speakText).toContain('300');
+
+    // One confirmation creates Pandey ji AND commits Rs. 300 credit immediately
+    const saved = await confirmPendingAction(db, turn.snapshot, { nowDate: refDate });
+    expect(saved.didSave).toBe(true);
+    expect(saved.snapshot.state).toBe('UNDO_WINDOW');
+    const created = (await db.customers.toArray()).find((c) => c.name === 'Pandey ji');
+    expect(created).toBeDefined();
+    expect(getCustomerBalancePaise(await db.ledgerEntries.toArray(), created!.id)).toBe(30000);
+
+    // Subsequent add-rupee utterance matches the newly created customer directly
+    const followUp = await processTranscriptTurn(
+      db,
+      createInitialDialogueSnapshot(),
+      'pandeyji ke 200 add karo',
+      { nowDate: refDate }
+    );
+    expect(followUp.snapshot.state).toBe('AWAITING_CONFIRM');
+    expect(followUp.snapshot.pending?.resolvedCustomer?.id).toBe(created!.id);
+    expect(followUp.snapshot.pending?.newEntityName).toBeUndefined();
+    const followSaved = await confirmPendingAction(db, followUp.snapshot, { nowDate: refDate });
+    expect(followSaved.didSave).toBe(true);
+    expect(getCustomerBalancePaise(await db.ledgerEntries.toArray(), created!.id)).toBe(50000);
 
     await db.delete();
   });
