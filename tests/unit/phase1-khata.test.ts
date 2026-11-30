@@ -54,6 +54,22 @@ describe('Phase 1: NLU, Number Words, Fuzzy Resolver, Golden 1-17 & 38-44, and D
     expect(parseWithRules('हां जी', 'hi').intents[0].type).toBe('CONFIRM_YES');
     expect(parseWithRules('जी हां', 'hi').intents[0].type).toBe('CONFIRM_YES');
     expect(parseWithRules('कैंसिल', 'hi').intents[0].type).toBe('CANCEL');
+
+    // Sarvam / cloud STT outputs often carry trailing periods and commas
+    expect(parseWithRules('Haan ji.', 'hi').intents[0].type).toBe('CONFIRM_YES');
+    expect(parseWithRules('Yes.', 'en').intents[0].type).toBe('CONFIRM_YES');
+    const punctuatedCredit = parseWithRules('Sharma ji ke 350 udhaar likho.', 'hi');
+    expect(punctuatedCredit.intents[0].type).toBe('ADD_CREDIT');
+    expect(punctuatedCredit.intents[0].slots.amountPaise).toBe(35000);
+    const punctuatedSale = parseWithRules('Sharma 2 kilo sugar.', 'en');
+    expect(punctuatedSale.intents[0].type).toBe('RECORD_SALE');
+    expect((punctuatedSale.intents[0].slots.items as { name: string; qty: number; unit: string }[])[0]).toEqual({
+      name: 'Sugar',
+      qty: 2,
+      unit: 'kg',
+    });
+    const punctuatedMulti = parseWithRules('Sharma ji ne 200 diye. Verma ji ke 100 udhaar.', 'hi');
+    expect(punctuatedMulti.intents.map((i) => i.type)).toEqual(['RECORD_PAYMENT', 'ADD_CREDIT']);
   });
 
   it('passes Golden Utterances 1 to 17 and 38 to 44', async () => {

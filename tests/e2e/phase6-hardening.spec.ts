@@ -88,10 +88,22 @@ test.describe('Phase 6 E2E: Offline Sync, Tamil Voice Switch & 360px Viewport La
     await expect(page).toHaveURL(/\/vasooli/);
     await expect(page.getByTestId('reminder-card-Mrs. Iyer')).toContainText('வணக்கம் Mrs. Iyer');
 
-    // Verify Settings STT engine toggle works cleanly and 360px viewport has zero overflow
+    // Verify Settings STT engine toggle works cleanly (whether .env has Sarvam set or not)
+    const healthJson = (await (await page.request.get('/api/health')).json()) as {
+      data?: { sttFile?: boolean; sttFileProvider?: string | null };
+    };
     await page.goto('/settings');
     await page.getByTestId('stt-engine-cloud').click();
-    await expect(page.getByTestId('cloud-stt-missing-note')).toBeVisible();
+    if (healthJson.data?.sttFile) {
+      await expect(page.getByTestId('cloud-stt-missing-note')).toBeHidden();
+      if (healthJson.data.sttFileProvider) {
+        await expect(page.getByTestId('settings-health-status')).toContainText(
+          healthJson.data.sttFileProvider
+        );
+      }
+    } else {
+      await expect(page.getByTestId('cloud-stt-missing-note')).toBeVisible();
+    }
     await page.getByTestId('stt-engine-auto').click();
 
     // Verify 360px viewport width has zero horizontal overflow across primary routes
@@ -103,6 +115,82 @@ test.describe('Phase 6 E2E: Offline Sync, Tamil Voice Switch & 360px Viewport La
       expect(overflow).toBe(false);
     }
 
+    expect(errors).toEqual([]);
+  });
+
+  test('E2E 11: Auto engine routes live mic through CloudSttProvider (Sarvam) when enabled', async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await page.route('**/api/health', (route) =>
+      route.fulfill({
+        json: {
+          ok: true,
+          data: {
+            llm: false,
+            sttFile: true,
+            supabase: false,
+            llmProvider: null,
+            sttFileProvider: 'sarvam',
+            timestamp: '2026-11-30T00:00:00.000Z',
+          },
+        },
+      })
+    );
+    await page.route('**/api/stt-file', (route) =>
+      route.fulfill({
+        json: {
+          ok: true,
+          data: {
+            transcript: 'Sharma ji ke 350 udhaar likho.',
+            confidence: 0.94,
+            detectedLanguage: 'hi-IN',
+          },
+        },
+      })
+    );
+
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: {
+          getUserMedia: async () => ({
+            getTracks: () => [{ stop: () => {} }],
+          }),
+        },
+      });
+      class FakeMediaRecorder {
+        state = 'inactive';
+        mimeType = 'audio/webm';
+        ondataavailable: ((e: { data: Blob }) => void) | null = null;
+        onstop: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        start() {
+          this.state = 'recording';
+        }
+        stop() {
+          if (this.state !== 'recording') return;
+          this.state = 'inactive';
+          this.ondataavailable?.({ data: new Blob(['fake-audio'], { type: 'audio/webm' }) });
+          this.onstop?.();
+        }
+      }
+      (window as unknown as { MediaRecorder: unknown }).MediaRecorder = FakeMediaRecorder;
+    });
+
+    await completeOnboardingWithDemo(page);
+    await page.getByTestId('mic-button').click();
+    await expect(page.getByTestId('mic-button')).toContainText(/बोलिए|Go ahead|सुन रहे|Listening/);
+    // Second tap stops recording and triggers CloudSttProvider -> /api/stt-file
+    await page.getByTestId('mic-button').click();
+
+    await expect(page.getByTestId('confirm-sheet')).toBeVisible({ timeout: 5000 });
+    await expect(page.getByTestId('confirm-sheet')).toContainText('Sharma ji');
+    await expect(page.getByTestId('confirm-sheet')).toContainText('₹350');
+    await page.getByTestId('confirm-haan').click();
+    await expect(page.getByTestId('customer-row-Sharma ji')).toContainText('₹850');
     expect(errors).toEqual([]);
   });
 });

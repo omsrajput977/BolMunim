@@ -94,6 +94,23 @@ test.describe('Phase 1 E2E: Bol-Khata voice flows at 360px viewport', () => {
     const errors: string[] = [];
     page.on('pageerror', (err) => errors.push(err.message));
 
+    // Keep Auto STT on Browser mic so MockSpeechRecognition exercises the Web Speech timer even when .env has Sarvam configured
+    await page.route('**/api/health', (route) =>
+      route.fulfill({
+        json: {
+          ok: true,
+          data: {
+            llm: false,
+            sttFile: false,
+            supabase: false,
+            llmProvider: null,
+            sttFileProvider: null,
+            timestamp: '2026-11-30T00:00:00.000Z',
+          },
+        },
+      })
+    );
+
     await page.addInitScript(() => {
       class MockSpeechRecognition {
         lang = 'hi-IN';

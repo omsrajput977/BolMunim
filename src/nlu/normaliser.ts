@@ -310,6 +310,7 @@ export function normalizeUtterance(transcript: string): NormalizedUtterance {
     .replace(/₹/g, ' rs ')
     .replace(/\b(?:rupae|rupaya)\b/g, 'rupaye')
     .replace(/[।,?!:;()"']/g, ' ')
+    .replace(/\.+\s*$/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 

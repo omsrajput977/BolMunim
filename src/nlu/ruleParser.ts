@@ -209,6 +209,7 @@ function collectItemNameTokens(
 export function extractItemLines(norm: string): ParsedItemLine[] {
   const lines: ParsedItemLine[] = [];
   const cleaned = norm
+    .replace(/(?<!\d)\.(?!\d)/g, ' ')
     .replace(/\b(aaj|delivery\s+karni\s+hai|bhej\s+do|order\s+aa\s+gaya|ka\s+order)\b/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -329,9 +330,13 @@ function isSupplierName(name: string, suppliers?: string[]): boolean {
 
 function parseSingleClause(
   rawTranscript: string,
-  norm: string,
+  rawNorm: string,
   context?: RuleParserContext
 ): Intent | null {
+  const norm = rawNorm
+    .replace(/(?<!\d)\.(?!\d)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   const today = context?.today ?? new Date();
 
   // 1. Short confirmation / control utterances
