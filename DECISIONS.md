@@ -131,5 +131,12 @@ This document records implementation choices made where the specification allows
     - Upgraded the Sarvam REST integration from deprecated `saarika:v2` to `saaras:v4` with `mode=codemix` (and MIME-preserving filenames) so mixed Hinglish/Tanglish speech preserves English SKU names (`Surf Excel`, `UPI`) alongside Indian numbers.
     - Replaced `WisprFlowSttProvider` with generalized `CloudSttProvider`, allowing `STT_FILE_PROVIDER=sarvam` (as well as `groq`, `whisper`, or `wisprflow`) to power live counter dictation, `/order/[slug]` voice input, uploaded voice notes, and offline replay seamlessly when `STT_FILE_API_KEY` is configured.
 
+36. **New shops start empty; sample data is an explicit choice (`src/ui/AppShell.tsx`)**
+    - Onboarding is two steps (language, then shop details). Name fields start blank with placeholders; a blank shop name falls back to a translated default. The 45-day sample shop is a separate "Try a sample shop" button instead of a pre-ticked checkbox, so a real owner never lands in someone else's khata. Restore-from-backup sits behind a disclosure.
+    - Public order slugs get a 4-character suffix from the shop id so two shops with the same (or a non-Latin) name never share `/order/<slug>`.
 
+37. **30-second first-run tour in the chosen language (`src/ui/WelcomeTour.tsx`)**
+    - Six animated slides x 5 s (speak, khata, vasooli, stock/order, hisaab, privacy), narrated with Web Speech TTS in the shop language, with Skip, mute, Back/Next, hold-to-pause and arrow/Escape keys. Driven by `appMeta.tourPending`; replayable from the home empty state and Help. Loaded with `next/dynamic` so it stays out of the home bundle.
 
+38. **Theme colours as hex in `tailwind.config.ts`**
+    - Tailwind v3 cannot apply opacity modifiers to plain `var()` colours and silently drops classes such as `bg-ink/50` or `ring-marigold/80`, which left sheet backdrops undimmed and gold rings rendering in the default blue. The config now mirrors the `:root` hex values so every `/opacity` class is generated; the CSS variables remain for hand-written CSS.
