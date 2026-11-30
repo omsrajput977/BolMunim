@@ -177,6 +177,10 @@ export function phoneticKey(raw: string): string {
     .replace(/aa/g, 'a')
     .replace(/w/g, 'v')
     .replace(/z/g, 'j')
+    // Devanagari transliteration vs. how owners typed the name:
+    // वर्मा -> "varma" (Verma), गौडा -> "gauda" (Gowda).
+    .replace(/ow|au|ou/g, 'o')
+    .replace(/e/g, 'a')
     .replace(/(.)\1+/g, '$1');
 
   return joined.trim();
@@ -406,7 +410,7 @@ const ENGLISH_REWRITES: [RegExp, string][] = [
   [/^(?:credit|udhaar)\s+(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupees|rs)?\s+(?:for|to)\s+(.+)$/, '$2 ke $1 udhaar'],
   // Payments: "received 200 from X", "X gave 200"
   [/^(?:received|got|collected)\s+(?:rs\s+)?(\d+(?:\.\d+)?)\s*(?:rupees|rs)?\s+from\s+(.+?)(\s+(?:by|on|via|through)\s+(?:upi|cash|gpay|phonepe|paytm))?$/, '$2 ne $1 diye$3'],
-  [/^(.+?)\s+(?:gave|paid back|returned)\s+(.+)$/, '$1 ne $2 diye'],
+  [/^(.+?)\s+(?:gave|paid|paid back|returned|sent)\s+(?:me\s+)?(.+)$/, '$1 ne $2 diye'],
   [/\b(?:by|on|via|through)\s+(upi|cash|gpay|phonepe|paytm)\b/, '$1'],
   // Stock
   [/^(.+?)\s+(?:is |has )?(?:finished|over|sold out|run out|ran out)$/, '$1 khatam'],

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseWithRules } from '@/nlu/ruleParser';
-import type { Lang } from '@/db/types';
+import type { Customer, Lang } from '@/db/types';
+import { resolveCustomer } from '@/nlu/resolver';
 
 /**
  * What browsers actually hand us. Chrome's hi-IN / mr-IN recogniser returns
@@ -18,10 +19,10 @@ type Case = {
 const CASES: Case[] = [
   // Khata — Devanagari (Chrome hi-IN)
   { say: 'शर्मा जी के 350 उधार लिखो', intent: 'ADD_CREDIT', slots: { customer: 'Sharma ji', amountPaise: 35000 } },
-  { say: 'रमेश के 200 उधार लिखो', intent: 'ADD_CREDIT', slots: { amountPaise: 20000 } },
+  { say: 'रमेश के 200 उधार लिखो', intent: 'ADD_CREDIT', slots: { customer: 'Ramesh', amountPaise: 20000 } },
   { say: 'रमेश को 200 रुपए उधार दिए', intent: 'ADD_CREDIT', slots: { amountPaise: 20000 } },
   { say: 'शर्मा जी ने 200 दिए', intent: 'RECORD_PAYMENT', slots: { customer: 'Sharma ji', amountPaise: 20000 } },
-  { say: 'वर्मा जी ने 150 यूपीआई से भेजे', intent: 'RECORD_PAYMENT', slots: { amountPaise: 15000, mode: 'upi' } },
+  { say: 'वर्मा जी ने 150 यूपीआई से भेजे', intent: 'RECORD_PAYMENT', slots: { customer: 'Varma ji', amountPaise: 15000, mode: 'upi' } },
   { say: 'शर्मा जी ने ₹200 दिए', intent: 'RECORD_PAYMENT', slots: { amountPaise: 20000 } },
   { say: 'आज 12 पैकेट मैगी बिका 168 कैश', intent: 'RECORD_SALE', slots: { amountPaise: 16800 } },
   { say: 'बिजली बिल 1800 दिया', intent: 'RECORD_EXPENSE', slots: { amountPaise: 180000 } },
@@ -61,15 +62,17 @@ const CASES: Case[] = [
   { say: 'दिन का हिसाब बंद करो कैश 4200 यूपीआई 6100', intent: 'DAY_CLOSE', slots: { cashCountedPaise: 420000 } },
   { say: 'इस हफ्ते सबसे ज्यादा क्या बिका', intent: 'QUERY_TOP_ITEMS' },
   // Marathi (Chrome mr-IN, Devanagari)
-  { say: 'पाटील यांचे 200 उधार लिहा', lang: 'mr', intent: 'ADD_CREDIT', slots: { amountPaise: 20000 } },
-  { say: 'पाटील यांनी 200 दिले', lang: 'mr', intent: 'RECORD_PAYMENT', slots: { amountPaise: 20000 } },
+  { say: 'पाटील यांचे 200 उधार लिहा', lang: 'mr', intent: 'ADD_CREDIT', slots: { customer: 'Patil', amountPaise: 20000 } },
+  { say: 'पाटील यांनी 200 दिले', lang: 'mr', intent: 'RECORD_PAYMENT', slots: { customer: 'Patil', amountPaise: 20000 } },
   { say: 'हो', lang: 'mr', intent: 'CONFIRM_YES' },
   { say: 'नाही', lang: 'mr', intent: 'CONFIRM_NO' },
   // English (Chrome en-IN)
-  { say: 'Ramesh, 200 rupees credit', lang: 'en', intent: 'ADD_CREDIT', slots: { amountPaise: 20000 } },
-  { say: 'Add 350 credit for Sharma ji', lang: 'en', intent: 'ADD_CREDIT', slots: { amountPaise: 35000 } },
-  { say: 'Sharma ji paid 200', lang: 'en', intent: 'RECORD_PAYMENT', slots: { amountPaise: 20000 } },
-  { say: 'Verma ji paid 150 by UPI', lang: 'en', intent: 'RECORD_PAYMENT', slots: { amountPaise: 15000, mode: 'upi' } },
+  { say: 'Ramesh, 200 rupees credit', lang: 'en', intent: 'ADD_CREDIT', slots: { customer: 'Ramesh', amountPaise: 20000 } },
+  { say: 'Add 350 credit for Sharma ji', lang: 'en', intent: 'ADD_CREDIT', slots: { customer: 'Sharma ji', amountPaise: 35000 } },
+  { say: 'Sharma ji paid 200', lang: 'en', intent: 'RECORD_PAYMENT', slots: { customer: 'Sharma ji', amountPaise: 20000 } },
+  { say: 'Sunita paid 150 by UPI', lang: 'en', intent: 'RECORD_PAYMENT', slots: { customer: 'Sunita', amountPaise: 15000, mode: 'upi' } },
+  { say: 'Received 500 from Gupta ji', lang: 'en', intent: 'RECORD_PAYMENT', slots: { customer: 'Gupta ji', amountPaise: 50000 } },
+  { say: 'Verma ji paid 150 by UPI', lang: 'en', intent: 'RECORD_PAYMENT', slots: { customer: 'Verma ji', amountPaise: 15000, mode: 'upi' } },
   { say: 'How much does Sharma ji owe', lang: 'en', intent: 'QUERY_BALANCE' },
   { say: 'Who owes how much', lang: 'en', intent: 'QUERY_PENDING' },
   { say: 'Maggi is out of stock', lang: 'en', intent: 'MARK_LOW_STOCK' },
@@ -89,6 +92,25 @@ describe('spoken forms from real browser recognisers', () => {
       for (const [k, v] of Object.entries(c.slots ?? {})) {
         expect(first.slots[k], `slot ${k}`).toEqual(v);
       }
+    });
+  }
+});
+
+describe('transliterated names find existing customers', () => {
+  const shopCustomers = ['Sharma ji', 'Verma ji', 'Gupta ji', 'Patil kaka', 'Gowda anna', 'Sunita'].map(
+    (name, i) => ({ id: `c${i}`, name, updatedAt: '2026-01-01T00:00:00Z' }) as unknown as Customer
+  );
+  for (const [heard, expected] of [
+    ['Varma ji', 'Verma ji'],
+    ['Sharma ji', 'Sharma ji'],
+    ['Patil', 'Patil kaka'],
+    ['Gauda anna', 'Gowda anna'],
+    ['Sunita', 'Sunita'],
+  ] as const) {
+    it(`"${heard}" -> ${expected}`, () => {
+      const res = resolveCustomer(heard, shopCustomers);
+      expect(res.status).toBe('matched');
+      if (res.status === 'matched') expect(res.entity.name).toBe(expected);
     });
   }
 });
